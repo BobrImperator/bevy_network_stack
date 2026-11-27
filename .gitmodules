@@ -19,3 +19,6 @@
 [submodule "upstream/bevy_egui"]
 	path = upstream/bevy_egui
 	url = https://github.com/vladbat00/bevy_egui
+[submodule "upstream/assetc"]
+	path = upstream/assetc
+	url = https://github.com/qbart/assetc

@@ -11,6 +11,7 @@ crate::test_packages() {
 	bevy_capture) echo "-p bevy_capture --features mp4_ffmpeg_cli_pipe" ;;
 	bevy_hanabi) echo "-p bevy_hanabi --lib" ;;
 	bevy_egui) echo "-p bevy_egui --lib" ;;
+	assetc) echo "-p assetc-atlas" ;;
 	*) cli::die "no test packages are defined for $1" ;;
 	esac
 }

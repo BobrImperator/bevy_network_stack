@@ -2,7 +2,7 @@
 
 Patched Rust crates: the renet networking stack plus the Bevy helper
 crates `moonshine_behavior`, `moonshine_kind`, `moonshine_util`, `bevy_capture`, `bevy_hanabi` and
-`bevy_egui`. Each
+`bevy_egui`, and the `assetc-atlas` crate of assetc. Each
 upstream project is pinned as a submodule, and its fixes are kept as a reviewable series
 of patch mails. A generated branch per project holds the upstream history plus one commit
 per patch, so Cargo can depend on it through a git `rev`.
@@ -30,7 +30,7 @@ per patch, so Cargo can depend on it through a git `rev`.
   `domain::function`: `cli`, `git`, `workspace`, `patch` and `crate`. They are sourced and
   have no side effects until `main` calls them.
 - `<crate>` branches (`renet`, `moonshine_behavior`, `moonshine_kind`, `moonshine_util`,
-  `bevy_capture`, `bevy_hanabi`, `bevy_egui`): generated output of `scripts/apply`. Never edit them by
+  `bevy_capture`, `bevy_hanabi`, `bevy_egui`, `assetc`): generated output of `scripts/apply`. Never edit them by
   hand; change the patches and regenerate.
 
 ## Update flow
@@ -145,10 +145,30 @@ window.
   copying an image to the clipboard on Linux logs an error and does nothing, as the smithay path
   already did. Every other target, the BSDs included, keeps upstream's backend and clipboard.
 
+### assetc
+
+Upstream: <https://github.com/qbart/assetc> at `02ced12a3c48a8b1da69df08930e54ed64f583c8`
+(0.4.0 plus the `assetc-atlas` crate). Only `atlas/` and its spec are patched; the compiler
+crate at the repository root is not consumed. `scripts/test` runs `assetc-atlas` with its
+default features. The series is meant to be offered upstream once the consuming project has
+used it.
+
+- `0001`: `pack` and `Settings::validate` return a typed `assetc_atlas::Error` instead of
+  `String`; its `Display` is the old message and `From<Error> for String` keeps `?` callers
+  unchanged.
+- `0002`: grid frames larger than their cell are resized in linear light (`srgb: Some(true)`)
+  instead of on sRGB bytes; with a test.
+- `0003`: `imgio` moves behind the default feature `resize`; without it a grid frame larger
+  than its cell fails with `Error::FrameLargerThanCell`.
+- `0004`: `slice(settings, image)`, the inverse of a grid `pack`: cuts a grid sheet into
+  frames named by cell index, skipping empty cells and trimming with `trim`, plus
+  `Atlas::frame_image`; with tests.
+
 ## License
 
 Upstream renet is dual-licensed under MIT and Apache-2.0; see `LICENSE-MIT` and
 `LICENSE-APACHE`. The patches and scripts in this repository are under the same terms.
 Upstream bevy_capture and bevy_hanabi are under MIT or Apache-2.0, upstream bevy_egui is under MIT, and upstream moonshine_behavior,
-moonshine_kind and moonshine_util are under MIT; see the `LICENSE` files in their
+moonshine_kind and moonshine_util are under MIT, and upstream `assetc-atlas` is under MIT or
+Apache-2.0 (the rest of the assetc repository carries no license and is not used); see the `LICENSE` files in their
 submodules.

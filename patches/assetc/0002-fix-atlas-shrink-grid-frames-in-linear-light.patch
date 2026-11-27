@@ -1,0 +1,78 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Bartlomiej Dudzik <15948633+BobrImperator@users.noreply.github.com>
+Date: Fri, 27 Nov 2026 12:00:00 +0100
+Subject: [PATCH] fix(atlas): shrink grid frames in linear light
+
+Frames larger than their grid cell were resized with `srgb: Some(false)`,
+so Lanczos averaged sRGB-encoded bytes directly. Edges between light and
+dark pixels came out too dark: a black and white pair averaged to 128
+instead of the 188 that the same light gives.
+
+The resize now resamples in linear light (`srgb: Some(true)`), still
+weighting color by alpha. A test pins the black and white average.
+---
+ atlas/src/lib.rs             | 26 ++++++++++++++++++++++++--
+ docs/features/atlas-crate.md |  3 ++-
+ 2 files changed, 26 insertions(+), 3 deletions(-)
+
+diff --git a/atlas/src/lib.rs b/atlas/src/lib.rs
+index 8819f37..32db2e2 100644
+--- a/atlas/src/lib.rs
++++ b/atlas/src/lib.rs
+@@ -263,11 +263,12 @@ pub fn blit(atlas: &mut Image, image: &Image, x: u32, y: u32, extrude: u32) {
+     }
+ }
+ 
+-/// Lanczos-3, color weighted by alpha so transparent pixels do not bleed.
++/// Lanczos-3 in linear light (frames are sRGB-encoded), color weighted by alpha so
++/// transparent pixels do not bleed.
+ fn resize(image: &Image, width: u32, height: u32) -> Image {
+     let options = ResizeOptions {
+         filter: Filter::Lanczos3,
+-        srgb: Some(false),
++        srgb: Some(true),
+         premultiply: true,
+         ..Default::default()
+     };
+@@ -490,6 +491,27 @@ mod tests {
+         assert_eq!(atlas.image.pixel(5, 5), [9; 4]);
+     }
+ 
++    #[test]
++    fn shrinking_blends_in_linear_light() {
++        // Black and white columns averaged into one pixel: linear light gives sRGB 188,
++        // the gamma-space average would be 128.
++        let mut stripes = Image::new(2, 2);
++        for y in 0..2 {
++            stripes.set_pixel(0, y, [0, 0, 0, 255]);
++            stripes.set_pixel(1, y, [255, 255, 255, 255]);
++        }
++        let settings = Settings {
++            cell_width: 1,
++            cell_height: 1,
++            padding: 0,
++            ..Settings::default()
++        };
++        let atlas = pack(&settings, vec![("s".into(), stripes)]).unwrap();
++        let [r, g, b, a] = atlas.image.pixel(0, 0);
++        assert_eq!(a, 255);
++        assert!((180..=196).contains(&r) && r == g && g == b, "{r} {g} {b}");
++    }
++
+     #[test]
+     fn packing_trims_extrudes_and_fits() {
+         let settings = Settings {
+diff --git a/docs/features/atlas-crate.md b/docs/features/atlas-crate.md
+index f5972bc..641e7e9 100644
+--- a/docs/features/atlas-crate.md
++++ b/docs/features/atlas-crate.md
+@@ -14,7 +14,8 @@ padding and extrusion, the same frame rectangles to the pixel.
+   [crates.io](https://crates.io/crates/assetc-atlas).
+ - Depends on [`assetc-colors`](colors.md) for its `Image` (re-exported as
+   `assetc_atlas::Image`) and on `imgio` (no default features: no file
+-  formats) for the Lanczos-3 resize of frames scaled into grid cells.
++  formats) for the Lanczos-3 resize of frames scaled into grid cells. The resize
++  treats frames as sRGB-encoded and resamples them in linear light.
+ - No file formats: no `atlas.toml`, no `.aatlas.bin`, no image files, no
+   folders. It works on plain values: named RGBA8 images in, an image and
+   frame rectangles out.
