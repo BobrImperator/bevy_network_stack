@@ -401,7 +401,12 @@ impl AtlasPlan {
             .unwrap_or_default();
         match number(stem(file)) {
             Some(r) if r.len() < width => {
-                format!("{}{}{}", &name[..r.start], "0".repeat(width - r.len()), &name[r.start..])
+                format!(
+                    "{}{}{}",
+                    &name[..r.start],
+                    "0".repeat(width - r.len()),
+                    &name[r.start..]
+                )
             }
             _ => name,
         }
@@ -654,9 +659,14 @@ mod tests {
 
     #[test]
     fn atlas_frames_pad_numbers() {
-        let files = ["fx/run_1.png", "fx/run_10.png", "fx/run_2.png", "fx/idle.png"]
-            .map(PathBuf::from)
-            .to_vec();
+        let files = [
+            "fx/run_1.png",
+            "fx/run_10.png",
+            "fx/run_2.png",
+            "fx/idle.png",
+        ]
+        .map(PathBuf::from)
+        .to_vec();
         let mut plan = AtlasPlan::new(files);
         assert_eq!(plan.name, "atlas");
         assert_eq!(plan.folder(), Path::new("fx/atlas.atlas"));
@@ -664,9 +674,15 @@ mod tests {
         let names = |plan: &AtlasPlan| -> Vec<String> {
             plan.frames().into_iter().map(|(_, n)| n).collect()
         };
-        assert_eq!(names(&plan), ["idle.png", "run_01.png", "run_02.png", "run_10.png"]);
+        assert_eq!(
+            names(&plan),
+            ["idle.png", "run_01.png", "run_02.png", "run_10.png"]
+        );
         plan.pad = false;
-        assert_eq!(names(&plan), ["idle.png", "run_1.png", "run_10.png", "run_2.png"]);
+        assert_eq!(
+            names(&plan),
+            ["idle.png", "run_1.png", "run_10.png", "run_2.png"]
+        );
         let even = AtlasPlan::new(["a_01.png", "a_02.png"].map(PathBuf::from).to_vec());
         assert!(!even.pads());
     }
@@ -685,5 +701,4 @@ mod tests {
         plan.pad = false;
         assert!(plan.problems().is_empty());
     }
-
 }

@@ -84,27 +84,36 @@ enum Command {
         /// Build this target of assetc.toml instead of the default
         #[arg(long)]
         target: Option<String>,
+        /// Compile every asset, ignoring the build cache
+        #[arg(long)]
+        force: bool,
     },
     /// Build, then bundle the output into one .pak file
     Pack {
         /// Pack this target of assetc.toml instead of the default
         #[arg(long)]
         target: Option<String>,
+        /// Compile every asset, ignoring the build cache
+        #[arg(long)]
+        force: bool,
     },
     /// Build, then rebuild what changes until stopped
     Watch {
         /// Watch this target of assetc.toml instead of the default
         #[arg(long)]
         target: Option<String>,
+        /// Compile every asset, ignoring the build cache
+        #[arg(long)]
+        force: bool,
     },
 }
 
 fn main() -> ExitCode {
     let result = match Cli::parse().command {
         Some(Command::Init) => init(),
-        Some(Command::Build { target }) => build(target.as_deref()),
-        Some(Command::Pack { target }) => pack(target.as_deref()),
-        Some(Command::Watch { target }) => watch(target.as_deref()),
+        Some(Command::Build { target, force }) => build(target.as_deref(), force),
+        Some(Command::Pack { target, force }) => pack(target.as_deref(), force),
+        Some(Command::Watch { target, force }) => watch(target.as_deref(), force),
         None => open(),
     };
     match result {
@@ -152,6 +161,12 @@ fn report(outcome: &build::Outcome) -> bool {
             }
         }
     }
+    // Warnings of up-to-date assets; see docs/features/build.md#cli.
+    for w in &outcome.warnings {
+        if !outcome.built.iter().any(|b| b.source == w.source) {
+            eprintln!("warning: {w}");
+        }
+    }
     for removed in &outcome.removed {
         println!("removed {removed}");
     }
@@ -161,10 +176,20 @@ fn report(outcome: &build::Outcome) -> bool {
     outcome.failures.is_empty()
 }
 
+/// The saved build cache of `output`, or an empty one with `force`; see
+/// docs/features/build.md#build-cache.
+fn cache(output: &Path, force: bool) -> build::Cache {
+    if force {
+        build::Cache::default()
+    } else {
+        build::Cache::load(output)
+    }
+}
+
 /// Builds the default target, or `target`; see docs/features/cli.md#assetc-build.
-fn build(target: Option<&str>) -> Result<(), Box<dyn std::error::Error>> {
+fn build(target: Option<&str>, force: bool) -> Result<(), Box<dyn std::error::Error>> {
     let (project, input, output) = load_target(target)?;
-    let outcome = build::run(&input, &output, &project.config)?;
+    let outcome = build::run_cached(&input, &output, &project.config, &mut cache(&output, force))?;
     if !report(&outcome) {
         return Err(outcome.summary().into());
     }
@@ -173,10 +198,10 @@ fn build(target: Option<&str>) -> Result<(), Box<dyn std::error::Error>> {
 }
 
 /// Builds, then packs the output; see docs/features/pack.md#cli.
-fn pack(target: Option<&str>) -> Result<(), Box<dyn std::error::Error>> {
+fn pack(target: Option<&str>, force: bool) -> Result<(), Box<dyn std::error::Error>> {
     let (project, _, output) = load_target(target)?;
     let settings = pack::Settings::new(&project.config.pack)?;
-    build(target)?;
+    build(target, force)?;
     let (file, contents) = pack::write(&output, &settings)?;
     println!("{}", pack::summary(&contents, &file.display().to_string()));
     for line in pack::stats(&contents) {
@@ -186,7 +211,7 @@ fn pack(target: Option<&str>) -> Result<(), Box<dyn std::error::Error>> {
 }
 
 /// Builds, then rebuilds incrementally on every change; see docs/features/cli.md#assetc-watch.
-fn watch(target: Option<&str>) -> Result<(), Box<dyn std::error::Error>> {
+fn watch(target: Option<&str>, force: bool) -> Result<(), Box<dyn std::error::Error>> {
     const TICK: Duration = Duration::from_millis(500);
     let (mut project, mut input, mut output) = load_target(target)?;
     let config_file = project
@@ -199,7 +224,7 @@ fn watch(target: Option<&str>) -> Result<(), Box<dyn std::error::Error>> {
         input.display(),
         output.display()
     );
-    let mut cache = build::Cache::default();
+    let mut cache = cache(&output, force);
     let mut seen = listing(&input, &output, &config_file);
     loop {
         match build::run_cached(&input, &output, &project.config, &mut cache) {
@@ -236,7 +261,7 @@ fn watch(target: Option<&str>) -> Result<(), Box<dyn std::error::Error>> {
                 Ok(loaded) => {
                     (project, input, output) = loaded;
                     seen = listing(&input, &output, &config_file);
-                    cache = build::Cache::default();
+                    cache = build::Cache::load(&output);
                     break;
                 }
                 Err(e) => eprintln!("error: {e}"),

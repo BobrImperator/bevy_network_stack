@@ -385,7 +385,10 @@ fn rounded(settings: &Settings, width: u32, height: u32) -> Result<(u32, u32), S
     } else {
         (width, height)
     };
-    let (width, height) = (width.max(1).next_multiple_of(4), height.max(1).next_multiple_of(4));
+    let (width, height) = (
+        width.max(1).next_multiple_of(4),
+        height.max(1).next_multiple_of(4),
+    );
     if width.max(height) > settings.max_size {
         return Err(format!(
             "the atlas would be {width} × {height} px, larger than max_size {}",
@@ -535,11 +538,18 @@ mod tests {
             padding: 1,
             ..Settings::default()
         };
-        let atlas = pack(&settings, vec![("f".into(), Image::filled(867, 5, [255; 4]))]).unwrap();
+        let atlas = pack(
+            &settings,
+            vec![("f".into(), Image::filled(867, 5, [255; 4]))],
+        )
+        .unwrap();
         assert_eq!(atlas.image.dimensions(), (872, 8));
         let f = &atlas.frames[0];
         // The UVs are made for the stored size, so they hold on the GPU too.
-        assert_eq!(f.uv(872, 8), [1.0 / 872.0, 1.0 / 8.0, 868.0 / 872.0, 6.0 / 8.0]);
+        assert_eq!(
+            f.uv(872, 8),
+            [1.0 / 872.0, 1.0 / 8.0, 868.0 / 872.0, 6.0 / 8.0]
+        );
         // The extra columns and rows stay transparent.
         assert_eq!(atlas.image.pixel(871, 7), [0; 4]);
         // The rounded size counts against max_size.

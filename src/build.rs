@@ -1,6 +1,6 @@
 //! Compiles `input` into `output`, see docs/features/build.md.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt;
 use std::fs;
 use std::io;
@@ -47,7 +47,7 @@ pub struct Outcome {
     /// but not listed.
     pub parts: Vec<Kind>,
     pub skipped: usize,
-    /// Assets an incremental build left as they were; see docs/features/cli.md#assetc-watch.
+    /// Assets an incremental build left as they were; see docs/features/build.md#incremental-builds.
     pub up_to_date: usize,
     /// Stale outputs deleted after a successful build, relative to `output`.
     pub removed: Vec<String>,
@@ -154,17 +154,128 @@ impl fmt::Display for Error {
 
 impl std::error::Error for Error {}
 
+/// Builds incrementally with the build cache in `output`; see
+/// docs/features/build.md#incremental-builds.
 pub fn run(input: &Path, output: &Path, config: &config::Config) -> Result<Outcome, Error> {
-    run_cached(input, output, config, &mut Cache::default())
+    run_cached(input, output, config, &mut Cache::load(output))
 }
 
-/// What the builds so far read for each asset they compiled, by output path; see
-/// docs/features/cli.md#assetc-watch.
+/// What the builds so far compiled, by output path; see docs/features/build.md#build-cache.
 #[derive(Default)]
-pub struct Cache(HashMap<String, u64>);
+pub struct Cache {
+    key: u64,
+    entries: BTreeMap<String, CacheEntry>,
+}
 
-/// Builds like [`run`], compiling only the assets whose job or read files changed since
-/// `cache` saw them built.
+struct CacheEntry {
+    stamp: u64,
+    /// Newest modification time of the files the asset read, in nanoseconds since the Unix
+    /// epoch; 0 when loaded.
+    newest: u128,
+    warnings: Vec<String>,
+}
+
+/// `.assetc-cache.json`; see docs/spec/assetc-cache.json.md.
+#[derive(serde::Serialize, serde::Deserialize)]
+struct CacheFile {
+    version: u32,
+    key: String,
+    assets: BTreeMap<String, CacheFileEntry>,
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct CacheFileEntry {
+    stamp: String,
+    warnings: Vec<String>,
+}
+
+impl Cache {
+    pub const FILE_NAME: &str = ".assetc-cache.json";
+    const VERSION: u32 = 1;
+    /// Files modified this soon before a build are not trusted by the saved cache.
+    const RACY: u128 = 2_000_000_000;
+
+    /// The cache saved in `output`, or an empty one when it is missing or invalid.
+    pub fn load(output: &Path) -> Self {
+        let hex = |text: &str| u64::from_str_radix(text, 16).ok();
+        let file: Option<CacheFile> = fs::read(output.join(Self::FILE_NAME))
+            .ok()
+            .and_then(|bytes| serde_json::from_slice(&bytes).ok());
+        let Some(file) = file.filter(|f| f.version == Self::VERSION) else {
+            return Self::default();
+        };
+        let Some(key) = hex(&file.key) else {
+            return Self::default();
+        };
+        let mut entries = BTreeMap::new();
+        for (output, entry) in file.assets {
+            let Some(stamp) = hex(&entry.stamp) else {
+                return Self::default();
+            };
+            entries.insert(
+                output,
+                CacheEntry {
+                    stamp,
+                    newest: 0,
+                    warnings: entry.warnings,
+                },
+            );
+        }
+        Self { key, entries }
+    }
+
+    /// Writes the entries whose files were not modified within [`Self::RACY`] before
+    /// `started`; a failure leaves the next build to compile everything.
+    fn save(&self, output: &Path, started: u128) {
+        let file = CacheFile {
+            version: Self::VERSION,
+            key: format!("{:016x}", self.key),
+            assets: self
+                .entries
+                .iter()
+                .filter(|(_, e)| e.newest.saturating_add(Self::RACY) <= started)
+                .map(|(output, e)| {
+                    let entry = CacheFileEntry {
+                        stamp: format!("{:016x}", e.stamp),
+                        warnings: e.warnings.clone(),
+                    };
+                    (output.clone(), entry)
+                })
+                .collect(),
+        };
+        let Ok(mut text) = serde_json::to_string_pretty(&file) else {
+            return;
+        };
+        text.push('\n');
+        let path = output.join(Self::FILE_NAME);
+        if fs::create_dir_all(output).is_err() || fs::write(&path, text).is_err() {
+            // A stale cache must not survive a failed write.
+            let _ = fs::remove_file(path);
+        }
+    }
+}
+
+/// The cache key: what every stamp depends on; see docs/features/build.md#build-cache.
+fn cache_key(config: &config::Config, format: Target) -> u64 {
+    let exe = std::env::current_exe()
+        .and_then(fs::metadata)
+        .ok()
+        .map(|m| (m.len(), m.modified().ok()));
+    let text = format!(
+        "{} {exe:?} {config:?} {format:?}",
+        env!("CARGO_PKG_VERSION")
+    );
+    crate::hash::fnv1a64(text.as_bytes())
+}
+
+/// Nanoseconds since the Unix epoch, 0 before it.
+fn epoch_nanos(time: std::time::SystemTime) -> u128 {
+    time.duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos())
+}
+
+/// Builds like [`run`] with `cache` instead of the saved one, compiling only the assets whose
+/// job or read files changed since `cache` saw them built; then saves `cache` in `output`.
 pub fn run_cached(
     input: &Path,
     output: &Path,
@@ -188,6 +299,7 @@ pub fn run_cached(
             return Err(Error::OutputContainsInput(output.to_path_buf()));
         }
     }
+    let started = epoch_nanos(std::time::SystemTime::now());
     let plan = plan::plan(input, config)?;
     let mut outcome = Outcome {
         skipped: plan.skipped,
@@ -212,14 +324,24 @@ pub fn run_cached(
     let mut parts = Vec::new();
     // See docs/features/textures.md#format.
     let format = Target::of(&config.textures);
+    let key = cache_key(config, format);
+    if cache.key != key {
+        *cache = Cache {
+            key,
+            ..Default::default()
+        };
+    }
     for asset in &plan.assets {
         let dest = output.join(&asset.output);
         let stamp = match &asset.job {
             Job::ModelPart { .. } | Job::FontPart { .. } | Job::AtlasPart { .. } => None,
-            job => Some(
-                stamp(input, job, &mut schemas)
-                    ^ crate::hash::fnv1a64(format!("{format:?}").as_bytes()),
-            ),
+            job => {
+                let (stamp, newest) = stamp(input, job, &mut schemas);
+                Some((
+                    stamp ^ crate::hash::fnv1a64(format!("{format:?}").as_bytes()),
+                    newest,
+                ))
+            }
         };
         let complete = match &asset.job {
             Job::Collider { .. } => dest.is_file(),
@@ -227,10 +349,18 @@ pub fn run_cached(
                 .iter()
                 .all(|out| output.join(out).is_file()),
         };
-        if let Some(stamp) = stamp
-            && cache.0.get(&asset.output) == Some(&stamp)
+        if let Some((stamp, _)) = stamp
             && complete
+            && let Some(entry) = cache.entries.get(&asset.output)
+            && entry.stamp == stamp
         {
+            // See docs/features/build.md#incremental-builds.
+            outcome
+                .warnings
+                .extend(entry.warnings.iter().map(|message| Failure {
+                    source: asset.source(),
+                    message: message.clone(),
+                }));
             outcome.up_to_date += 1;
             continue;
         }
@@ -327,15 +457,20 @@ pub fn run_cached(
         if result.is_ok() {
             outcome
                 .warnings
-                .extend(warnings.drain(..).map(|message| Failure {
+                .extend(warnings.iter().map(|message| Failure {
                     source: asset.source(),
-                    message,
+                    message: message.clone(),
                 }));
         }
         match result {
             Ok(detail) => {
-                if let Some(stamp) = stamp {
-                    cache.0.insert(asset.output.clone(), stamp);
+                if let Some((stamp, newest)) = stamp {
+                    let entry = CacheEntry {
+                        stamp,
+                        newest,
+                        warnings: std::mem::take(warnings),
+                    };
+                    cache.entries.insert(asset.output.clone(), entry);
                 }
                 outcome.built.push(Built {
                     source: asset.source(),
@@ -345,7 +480,7 @@ pub fn run_cached(
                 });
             }
             Err(message) => {
-                cache.0.remove(&asset.output);
+                cache.entries.remove(&asset.output);
                 outcome.failures.push(Failure {
                     source: asset.source(),
                     message,
@@ -353,9 +488,11 @@ pub fn run_cached(
             }
         }
     }
+    let planned: HashSet<&str> = plan.assets.iter().map(|a| a.output.as_str()).collect();
     cache
-        .0
-        .retain(|out, _| plan.assets.iter().any(|a| a.output == *out));
+        .entries
+        .retain(|out, _| planned.contains(out.as_str()));
+    cache.save(output, started);
 
     outcome.parts = parts
         .into_iter()
@@ -423,10 +560,10 @@ fn material_detail(m: &material::Material) -> String {
     }
 }
 
-/// A hash of `job` and of the size and modification time of every file it reads; see
-/// docs/features/cli.md#assetc-watch. `schemas` holds the input's schemas and data files once
-/// listed.
-fn stamp(input: &Path, job: &Job, schemas: &mut Option<Vec<PathBuf>>) -> u64 {
+/// A hash of `job` and of the size and modification time of every file it reads, and the
+/// newest of those times; see docs/features/build.md#build-cache. `schemas` holds the input's
+/// schemas and data files once listed.
+fn stamp(input: &Path, job: &Job, schemas: &mut Option<Vec<PathBuf>>) -> (u64, u128) {
     // Attached structs depend on every schema and data file; see
     // docs/features/structs.md#build. A source that mentions them is taken to have some.
     let mentions =
@@ -530,17 +667,18 @@ fn stamp(input: &Path, job: &Job, schemas: &mut Option<Vec<PathBuf>>) -> u64 {
     }
     reads.sort();
     let mut text = format!("{job:?}");
+    let mut newest = 0;
     for file in reads {
         let meta = fs::metadata(&file).ok();
         let modified = meta
             .as_ref()
             .and_then(|m| m.modified().ok())
-            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-            .map_or(0, |d| d.as_nanos());
+            .map_or(0, epoch_nanos);
+        newest = newest.max(modified);
         let len = meta.map_or(u64::MAX, |m| m.len());
         text += &format!("\n{} {len} {modified}", file.display());
     }
-    crate::hash::fnv1a64(text.as_bytes())
+    (crate::hash::fnv1a64(text.as_bytes()), newest)
 }
 
 /// Every file under `dir`, as the build lists them (dotfiles skipped, symlinks not followed).
@@ -1736,6 +1874,108 @@ mod tests {
             restored.summary(),
             "Built 1 texture (0 skipped, 1 up to date)"
         );
+    }
+
+    /// Moves `file`'s modification time back, out of the cache's racy window.
+    fn age(file: &Path) {
+        let then = std::time::SystemTime::now() - std::time::Duration::from_secs(10);
+        fs::File::options()
+            .write(true)
+            .open(file)
+            .unwrap()
+            .set_modified(then)
+            .unwrap();
+    }
+
+    #[test]
+    fn builds_use_the_saved_cache() {
+        let dir = tempfile::tempdir().unwrap();
+        let (input, output) = (dir.path().join("assets"), dir.path().join("build"));
+        for name in ["a.png", "b.png"] {
+            png(&input.join(name), 4, 4);
+            age(&input.join(name));
+        }
+        let first = run(&input, &output, &rgba()).unwrap();
+        assert_eq!(first.summary(), "Built 2 textures (0 skipped)");
+        assert!(output.join(Cache::FILE_NAME).is_file());
+
+        let again = run(&input, &output, &rgba()).unwrap();
+        assert_eq!(again.summary(), "Built nothing (0 skipped, 2 up to date)");
+        // The cache is no output: not removed, not listed.
+        assert!(output.join(Cache::FILE_NAME).is_file());
+        assert!(
+            files_under(&output)
+                .iter()
+                .all(|f| !f.ends_with(Cache::FILE_NAME))
+        );
+
+        // A changed file, and another config.
+        png(&input.join("a.png"), 8, 8);
+        age(&input.join("a.png"));
+        let changed = run(&input, &output, &rgba()).unwrap();
+        assert_eq!(
+            changed.summary(),
+            "Built 1 texture (0 skipped, 1 up to date)"
+        );
+        let other = run(&input, &output, &config::Config::default()).unwrap();
+        assert_eq!(other.summary(), "Built 2 textures (0 skipped)");
+
+        // An empty cache, as with --force, compiles everything.
+        let forced = run_cached(
+            &input,
+            &output,
+            &config::Config::default(),
+            &mut Cache::default(),
+        )
+        .unwrap();
+        assert_eq!(forced.summary(), "Built 2 textures (0 skipped)");
+        let after = run(&input, &output, &config::Config::default()).unwrap();
+        assert_eq!(after.summary(), "Built nothing (0 skipped, 2 up to date)");
+    }
+
+    #[test]
+    fn freshly_modified_files_are_not_saved_in_the_cache() {
+        let dir = tempfile::tempdir().unwrap();
+        let (input, output) = (dir.path().join("assets"), dir.path().join("build"));
+        png(&input.join("a.png"), 4, 4);
+        png(&input.join("b.png"), 4, 4);
+        age(&input.join("b.png"));
+        run(&input, &output, &rgba()).unwrap();
+        let again = run(&input, &output, &rgba()).unwrap();
+        let built: Vec<&str> = again.built.iter().map(|b| b.output.as_str()).collect();
+        assert_eq!(built, ["a.atex.bin"]);
+        assert_eq!(again.up_to_date, 1);
+    }
+
+    #[test]
+    fn up_to_date_assets_report_their_warnings() {
+        let dir = tempfile::tempdir().unwrap();
+        let (input, output) = (dir.path().join("assets"), dir.path().join("build"));
+        // Not in whole 4×4 blocks; see docs/features/textures.md#block-size.
+        png(&input.join("odd.png"), 5, 5);
+        age(&input.join("odd.png"));
+        let config = config::Config::default();
+        let first = run(&input, &output, &config).unwrap();
+        assert_eq!(first.warnings.len(), 1);
+        let again = run(&input, &output, &config).unwrap();
+        assert_eq!(again.up_to_date, 1);
+        assert_eq!(again.warnings.len(), 1);
+        assert_eq!(again.warnings[0].source, "odd.png");
+        assert_eq!(again.warnings[0].message, first.warnings[0].message);
+    }
+
+    #[test]
+    fn an_invalid_cache_compiles_everything() {
+        let dir = tempfile::tempdir().unwrap();
+        let (input, output) = (dir.path().join("assets"), dir.path().join("build"));
+        png(&input.join("a.png"), 4, 4);
+        age(&input.join("a.png"));
+        run(&input, &output, &rgba()).unwrap();
+        fs::write(output.join(Cache::FILE_NAME), "not json").unwrap();
+        let outcome = run(&input, &output, &rgba()).unwrap();
+        assert_eq!(outcome.summary(), "Built 1 texture (0 skipped)");
+        let again = run(&input, &output, &rgba()).unwrap();
+        assert_eq!(again.up_to_date, 1);
     }
 
     #[test]

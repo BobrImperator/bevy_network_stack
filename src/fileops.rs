@@ -941,7 +941,12 @@ mod tests {
     fn makes_atlases_from_selected_files() {
         let (_dir, input) = input();
         let write = |rel: &str, text: &str| fs::write(input.join(rel), text).unwrap();
-        for file in ["sub/run_1.png", "sub/run_1.png.amod", "sub/run_2.png", "sub/run_10.tga"] {
+        for file in [
+            "sub/run_1.png",
+            "sub/run_1.png.amod",
+            "sub/run_2.png",
+            "sub/run_10.tga",
+        ] {
             write(file, "x");
         }
         write("other.amat", "[textures]\nbase_color = \"sub/run_2.png\"\n");
