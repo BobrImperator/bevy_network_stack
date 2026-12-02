@@ -15,7 +15,7 @@ Images are RGBA8 ([`Image`], from [`assetc-colors`](https://crates.io/crates/ass
 
 ```toml
 [dependencies]
-assetc-atlas = "0.5"
+assetc-atlas = "0.6"
 ```
 
 ```rust
