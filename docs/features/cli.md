@@ -8,6 +8,8 @@ assetc init       Create assetc.toml in the current directory
 assetc build      Compile input into output (the default target), see build.md
 assetc build --target <name>
                   Compile input into the target's output with its settings
+assetc build --force
+                  Compile every asset, ignoring the build cache
 assetc watch      Build, then rebuild what changes until stopped (Ctrl+C)
 assetc pack       Build, then bundle the output into one .pak file, see pack.md
 assetc pack --target <name>
@@ -38,11 +40,17 @@ assetc --version  Print version
   The last line names that output (`Built … into /path/build-mobile`).
 - An unknown target fails before building: `error: no target "tablet"
   (targets: mobile, preview)`, or `(no targets)`.
+- The build is [incremental](build.md#incremental-builds): only assets that
+  are new, changed, or whose output is missing are compiled; the others are
+  counted as `up to date` in the summary.
+- `--force` compiles every asset, as if there were no
+  [build cache](build.md#build-cache), and writes a new cache. Use it after
+  editing outputs by hand.
 - The GUI's Build button and `Ctrl+B` build the default target.
 
 ### `assetc pack`
 
-Builds as `assetc build` does (`--target <name>` the same way), then bundles
+Builds as `assetc build` does (`--target <name>` and `--force` the same way), then bundles
 the output into one [`.pak`](../spec/pak.md) file and prints its contents by
 kind; see [`pack.md`](pack.md#cli).
 
@@ -69,40 +77,17 @@ Keeps the output up to date while you edit the input: a build, then an
   file's schema, a material's textures) are compiled again. It waits until two listings 0.5 s apart agree (so a
   save that writes several files builds once), then prints an empty line and
   builds.
-- **Incremental build**: the build is planned as usual (stale outputs
-  removed, the manifest written), but an asset is compiled again only when
-  - it was not built successfully in this session, or one of its outputs is
-    missing;
-  - its job changed: the settings the plan gives it (color space, mipmaps,
-    mesh options, its `.amod` sidecar with inherited locators, a material's
-    slots);
-  - or a file it reads changed (size or modification time):
-
-    | Asset | Files it reads |
-    |-------|----------------|
-    | texture | its source and its `.amod`; with an [`.amipmap`](mipmaps.md), that file, its level files and their `.amod`s |
-    | LUT, HDR map, font | its source |
-    | ORM texture | its channel sources |
-    | `.glb` model | the file |
-    | `.gltf` model | every file in its folder and below (buffers and images it may refer to) |
-    | atlas | every file in the `.atlas` folder |
-    | schema, graph, tree | its source |
-    | data file | its source, every `*.aschema` and every `*.adata` in the input (its [refs](instances.md#references) name other files' instances) |
-    | material | its `.amat` (when it has one) |
-
-  Every other asset is **up to date**: not written, counted in the summary as
-  `<U> up to date` after the skipped count (`Built 1 texture (0 skipped, 16
-  up to date)`), left out when 0. Outputs written along with a model, font
-  or atlas follow it.
+- Every build is [incremental](build.md#incremental-builds); the build
+  cache also keeps what was built in this session for the next change, so
+  only the assets a change affects are compiled again.
 - A change to `assetc.toml` reloads it (and the target); then everything is
   built again, as on start. An invalid config prints `error: …` and waits for
   the next change, keeping the last good one.
 - A failed build (`Build failed: …`, or an error that stops it, such as a
   missing input directory) is printed and watching goes on; failed assets are
   compiled again on the next change, whatever changed.
-- What it knows about past builds lives only while it runs: the first build
-  of every `assetc watch` compiles everything. `assetc build` always compiles
-  everything.
+- `--force` makes the first build compile everything, as `assetc build
+  --force` does; the builds after a change are incremental.
 
 ### `assetc` (no subcommand)
 

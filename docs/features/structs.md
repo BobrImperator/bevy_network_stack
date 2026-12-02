@@ -168,7 +168,7 @@ in the [struct chunks](../spec/astruct.md):
 - Errors fail the asset's build: `<owner> <Type>: <message>` of the first
   (`node dash Step: …`), `(and <n> more)` when there are more; warnings do
   not.
-- An [incremental build](cli.md#assetc-watch) compiles an asset with
+- An [incremental build](build.md#incremental-builds) compiles an asset with
   attachments again whenever any `.aschema` or `.adata` file changes, as
   its values depend on its schemas' defaults and the projects' instances.
 

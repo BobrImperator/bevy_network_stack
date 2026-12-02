@@ -145,6 +145,69 @@ produces any more, e.g. after a source was renamed or deleted, are removed:
 - If a deletion fails, the build reports it as an error (the new manifest has
   already been written and is valid).
 
+## Incremental builds
+
+Every build (`assetc build`, `assetc pack`, `assetc watch`, the GUI's Build
+button) compiles only what changed since the last build into the same
+output. The build is planned as usual (stale outputs removed, the manifest
+written), but an asset is compiled again only when
+
+- the [build cache](#build-cache) has no entry for it: it is new, it failed
+  last time, or the cache was missing, unreadable or made by another config
+  or another assetc;
+- one of its outputs is missing;
+- its job changed: the settings the plan gives it (color space, mipmaps,
+  mesh options, its `.amod` sidecar with inherited locators, a material's
+  slots);
+- or a file it reads changed (path, size or modification time):
+
+  | Asset | Files it reads |
+  |-------|----------------|
+  | texture | its source and its `.amod`; with an [`.amipmap`](mipmaps.md), that file, its level files and their `.amod`s |
+  | LUT, HDR map, font | its source |
+  | ORM texture | its channel sources |
+  | `.glb` model | the file |
+  | `.gltf` model | every file in its folder and below (buffers and images it may refer to) |
+  | atlas | every file in the `.atlas` folder |
+  | schema, graph, tree | its source |
+  | data file | its source, every `*.aschema` and every `*.adata` in the input (its [refs](instances.md#references) name other files' instances) |
+  | material | its `.amat` (when it has one) |
+
+Every other asset is **up to date**: not written, counted in the
+[summary](#summary) as `<U> up to date` after the skipped count (`Built 1
+texture (0 skipped, 16 up to date)`). Outputs written along with a model,
+font or atlas follow it. The [warnings](#cli) an up-to-date asset had when
+it was built are reported again, so a build always shows every warning of
+the project.
+
+Only an output's presence is checked, not its contents: after editing or
+replacing outputs by hand, build with `--force` (see
+[`cli.md`](cli.md#assetc-build)) or delete the cache file.
+
+### Build cache
+
+What the last build compiled is kept in `<output>/.assetc-cache.json` (see
+[`assetc-cache.json.md`](../spec/assetc-cache.json.md)):
+
+- One entry per asset compiled successfully: its output path, a **stamp**
+  (a hash of its job and of the path, size and modification time of every
+  file it reads), and its warnings. A failed asset has no entry.
+- A **key** for the whole cache: a hash of the assetc version, the size and
+  modification time of the running `assetc` executable, the loaded config
+  (target applied) and the texture format. A cache whose key differs is
+  ignored, so a new config, another target into the same output, or a
+  rebuilt assetc compiles everything.
+- Written after every build, failed ones included, once its assets were
+  compiled (before the manifest). Entries of assets the plan no longer has
+  are dropped.
+- An entry is **not saved** when a file its asset reads was modified less
+  than 2 seconds before the build started, so a file saved again within its
+  file system's timestamp precision, keeping its size, is not missed; that
+  asset is compiled again on the next build.
+- The name starts with `.`, so the build, the file browser, stale-output
+  removal and [packs](pack.md) never see it. An unreadable or unwritable
+  cache is not an error: the build compiles everything, or the next one does.
+
 ## Failure
 
 - Every source is attempted; failures are collected and reported together.
@@ -181,13 +244,14 @@ warnings: a [data file's](instances.md#problems) and its
 required refs, refs to no instance, missing asset paths, unknown keys,
 values of structs that are not attached), and a block-compressed texture
 whose size is not a multiple of 4 (see
-[`textures.md`](textures.md#block-size)).
+[`textures.md`](textures.md#block-size)). Warnings of [up-to-date](#incremental-builds) assets,
+which print no line, are printed after the built lines, in plan order.
 
 ## Summary
 
 After a successful build the CLI's last line and the GUI's status bar read
 `Built <counts> (<M> skipped)`, with `, <U> up to date` inside the
-parentheses when an [incremental build](cli.md#assetc-watch) left assets up
+parentheses when an [incremental build](#incremental-builds) left assets up
 to date, then `, <K> removed` when stale outputs were removed, then `, <W>
 warnings` (`1 warning`) when there were warnings:
 

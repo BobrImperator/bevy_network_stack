@@ -27,14 +27,14 @@ The **Output** tab inspects what the build wrote: here `Fox.amesh.bin` with its 
 |---------|--------------|
 | `assetc` | Open the GUI for the project containing the current directory. |
 | `assetc init` | Write a starter `assetc.toml` in the current directory (never overwrites one). |
-| `assetc build` | Compile `input` into `output`; `--target <name>` builds a [target](#targets) instead. |
+| `assetc build` | Compile `input` into `output`; `--target <name>` builds a [target](#targets) instead, `--force` compiles everything. |
 | `assetc watch` | Build, then rebuild what changes until stopped (`Ctrl+C`); `--target <name>` too. |
 | `assetc pack` | Build, then bundle the output into one `.pak` file; `--target <name>` too. |
 | `assetc --help`, `--version` | Usage, version. |
 
 Like git with `.git`, assetc finds its project by looking for `assetc.toml` in the current directory and its parents. See [docs/features/cli.md](docs/features/cli.md).
 
-`assetc watch` keeps the output up to date while you edit: after the first build it compiles only the assets whose settings or source files changed (a data file also when a schema changes, a `.gltf` when any file in its folder does).
+Builds are incremental: a build cache in the output (`.assetc-cache.json`) lets every build compile only the assets that are new, failed last time, or whose settings or source files changed (a data file also when a schema changes, a `.gltf` when any file in its folder does). `assetc watch` keeps the output up to date while you edit, building on every change.
 
 ### Make targets
 

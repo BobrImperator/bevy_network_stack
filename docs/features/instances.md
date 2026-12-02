@@ -236,7 +236,7 @@ Each ref is compiled with where its target is: the asset ID of the
 `.adata.bin` holding it and its index there (the `REFS` chunk), so a game
 loads the files a data file depends on and follows a ref without looking
 ids up. Since that index changes when another file of the project
-changes, an [incremental build](cli.md#assetc-watch) compiles a data file
+changes, an [incremental build](build.md#incremental-builds) compiles a data file
 again whenever any `.adata` file changes.
 
 ## Not yet
