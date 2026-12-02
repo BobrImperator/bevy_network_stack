@@ -80,9 +80,10 @@ Keeps the output up to date while you edit the input: a build, then an
 - Every build is [incremental](build.md#incremental-builds); the build
   cache also keeps what was built in this session for the next change, so
   only the assets a change affects are compiled again.
-- A change to `assetc.toml` reloads it (and the target); then everything is
-  built again, as on start. An invalid config prints `error: …` and waits for
-  the next change, keeping the last good one.
+- A change to `assetc.toml` reloads it (and the target), then builds,
+  compiling the assets whose settings it changed; when it moves the output,
+  that output's build cache is used, as on start. An invalid config prints
+  `error: …` and waits for the next change, keeping the last good one.
 - A failed build (`Build failed: …`, or an error that stops it, such as a
   missing input directory) is printed and watching goes on; failed assets are
   compiled again on the next change, whatever changed.

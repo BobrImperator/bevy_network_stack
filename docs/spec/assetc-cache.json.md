@@ -51,11 +51,10 @@ Both hashes are FNV-1a 64 (as for [asset IDs](../features/build.md#asset-ids))
 of a text assetc builds from its own in-memory values. The text is not
 stable across assetc builds, which is why the key includes the executable:
 
-- **key**: the assetc version, the size and modification time of the
-  running executable, the loaded config (target applied) and the texture
-  format.
-- **stamp**: the asset's job (the settings the plan gives it) and, for
-  every file it reads, its path, size and modification time (nanoseconds
-  since the Unix epoch).
+- **key**: the assetc version and the size and modification time of the
+  running executable.
+- **stamp**: the asset's job (the settings the plan gives it from the
+  config and sidecars), the texture format and, for every file it reads,
+  its path, size and modification time (nanoseconds since the Unix epoch).
 
 A different value means "compile again"; nothing else is read from them.

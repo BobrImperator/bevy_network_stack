@@ -153,12 +153,14 @@ output. The build is planned as usual (stale outputs removed, the manifest
 written), but an asset is compiled again only when
 
 - the [build cache](#build-cache) has no entry for it: it is new, it failed
-  last time, or the cache was missing, unreadable or made by another config
-  or another assetc;
+  last time, or the cache was missing, unreadable or made by another
+  assetc;
 - one of its outputs is missing;
-- its job changed: the settings the plan gives it (color space, mipmaps,
-  mesh options, its `.amod` sidecar with inherited locators, a material's
-  slots);
+- its job changed: the settings the plan gives it from `assetc.toml` and
+  its sidecars (color space, mipmaps, the texture format, mesh options,
+  environment map sizes, its `.amod` sidecar with inherited locators, a
+  material's slots), so a config edit or another target building into the
+  same output compiles only the assets whose settings differ;
 - or a file it reads changed (path, size or modification time):
 
   | Asset | Files it reads |
@@ -190,13 +192,12 @@ What the last build compiled is kept in `<output>/.assetc-cache.json` (see
 [`assetc-cache.json.md`](../spec/assetc-cache.json.md)):
 
 - One entry per asset compiled successfully: its output path, a **stamp**
-  (a hash of its job and of the path, size and modification time of every
-  file it reads), and its warnings. A failed asset has no entry.
-- A **key** for the whole cache: a hash of the assetc version, the size and
-  modification time of the running `assetc` executable, the loaded config
-  (target applied) and the texture format. A cache whose key differs is
-  ignored, so a new config, another target into the same output, or a
-  rebuilt assetc compiles everything.
+  (a hash of its job, the texture format, and the path, size and
+  modification time of every file it reads), and its warnings. A failed
+  asset has no entry.
+- A **key** for the whole cache: a hash of the assetc version and the size
+  and modification time of the running `assetc` executable. A cache whose
+  key differs is ignored, so a new or rebuilt assetc compiles everything.
 - Written after every build, failed ones included, once its assets were
   compiled (before the manifest). Entries of assets the plan no longer has
   are dropped.

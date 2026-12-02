@@ -259,9 +259,12 @@ fn watch(target: Option<&str>, force: bool) -> Result<(), Box<dyn std::error::Er
             }
             match load_target(target) {
                 Ok(loaded) => {
+                    // Stamps hold the settings; another output has its own cache.
+                    if loaded.2 != output {
+                        cache = build::Cache::load(&loaded.2);
+                    }
                     (project, input, output) = loaded;
                     seen = listing(&input, &output, &config_file);
-                    cache = build::Cache::load(&output);
                     break;
                 }
                 Err(e) => eprintln!("error: {e}"),

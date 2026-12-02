@@ -255,16 +255,14 @@ impl Cache {
     }
 }
 
-/// The cache key: what every stamp depends on; see docs/features/build.md#build-cache.
-fn cache_key(config: &config::Config, format: Target) -> u64 {
+/// The cache key: the compiler every stamp depends on; see docs/features/build.md#build-cache.
+/// The config reaches compilation only through jobs and the format, which stamps hold.
+fn cache_key() -> u64 {
     let exe = std::env::current_exe()
         .and_then(fs::metadata)
         .ok()
         .map(|m| (m.len(), m.modified().ok()));
-    let text = format!(
-        "{} {exe:?} {config:?} {format:?}",
-        env!("CARGO_PKG_VERSION")
-    );
+    let text = format!("{} {exe:?}", env!("CARGO_PKG_VERSION"));
     crate::hash::fnv1a64(text.as_bytes())
 }
 
@@ -324,7 +322,7 @@ pub fn run_cached(
     let mut parts = Vec::new();
     // See docs/features/textures.md#format.
     let format = Target::of(&config.textures);
-    let key = cache_key(config, format);
+    let key = cache_key();
     if cache.key != key {
         *cache = Cache {
             key,
@@ -1909,7 +1907,7 @@ mod tests {
                 .all(|f| !f.ends_with(Cache::FILE_NAME))
         );
 
-        // A changed file, and another config.
+        // A changed file, and another texture format.
         png(&input.join("a.png"), 8, 8);
         age(&input.join("a.png"));
         let changed = run(&input, &output, &rgba()).unwrap();
