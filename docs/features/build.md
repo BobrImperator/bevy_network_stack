@@ -216,7 +216,7 @@ What the last build compiled is kept in `<output>/.assetc-cache.json` (see
   `assetc.aman.bin` is **not** written, so a manifest never refers to a broken
   set of outputs. Individual `.atex.bin` files that did succeed are still written.
 - Building without a project (`assetc.toml` not found) is an error.
-- An invalid glob pattern in `[textures]` is an error; nothing is compiled.
+- An invalid glob pattern in `[textures]` or `[fonts]` is an error; nothing is compiled.
 - `output` equal to or containing `input` is an error; nothing is compiled.
 
 ## CLI

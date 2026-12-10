@@ -16,6 +16,7 @@ Target [ Default      v ]  [+ Target]  [trash]
 +-----------+---------------------------------------------------+
 | General   | Input        [ samples              ]             |
 | Textures  | Output       [ tmp/build            ]        [↺]  |
+| Fonts     |                                                   |
 | Meshes    |                                                   |
 | Environm… |                                                   |
 | Locators  |                                                   |
@@ -32,7 +33,7 @@ error line                                     [Cancel] [Save]
   removes the selected target with its settings, after a confirmation
   (`Remove target "mobile"?`, Remove / Cancel).
 - **Sections** on the left (selectable rows, 140 px): General, Textures,
-  Meshes, Environments, Locators, Pack. The chosen section's settings fill the right side,
+  Fonts, Meshes, Environments, Locators, Pack. The chosen section's settings fill the right side,
   scrolling when long.
 - Bottom: the first problem of the edited file (red) or nothing;
   **Cancel** and **Save** (accent) on the right.
@@ -70,6 +71,7 @@ Editors:
 | General | `output` | text |
 | Textures | `format`, `quality` | dropdown of the values the spec allows |
 | Textures | `linear`, `no_mipmaps`, `volume_luts` | glob list |
+| Fonts | `msdf` | glob list |
 | Meshes | `meshlet_max_vertices`, `meshlet_max_triangles`, `lod_attempts` | integer drag field within the spec's range (`meshlet_max_triangles` in steps of 4) |
 | Meshes | `meshlet_cone_weight`, `lod_error`, `lod_error_step`, `lod_uv_weight`, `lod_normal_weight` | number drag field within the spec's range |
 | Meshes | `lod_sloppy_fallback`, `lod_permissive`, `lod_lock_border`, `lod_regularize`, `lod_prune` | checkbox |
@@ -115,6 +117,7 @@ Section intros:
 |---------|-------|
 | General | Where assetc reads your source assets and writes the build. Paths are relative to the folder holding assetc.toml. |
 | Textures | Each list holds glob patterns, one per row, matched against a texture's path inside the input folder (ui/button.png). `*` matches within one folder or file name, `**` any number of folders, `?` one character, `{a,b}` either. A texture matching any pattern gets the setting; an empty list matches nothing. |
+| Fonts | How fonts (.ttf, .otf) are built into a distance-field atlas for drawing text at any size. Patterns are written as in the Textures section and matched against a font's path inside the input folder (ui/inter.ttf). |
 | Meshes | How glTF models are split into meshlets and simplified into levels of detail. The defaults suit most models; overrides below, or a model's .amod sidecar, change them for some models. |
 | Environments | How HDR environment maps (.exr) are turned into lighting: besides the skybox, each gets a specular map for reflections (sharp to rough, one level per roughness) and an irradiance map for diffuse light, written next to it. |
 | Locators | A preset shares the locators of one model (placed in its .amod sidecar) with other models whose skeleton has the same joints, so they are placed once. |
@@ -131,6 +134,7 @@ Settings (name, key, help, example):
 | Linear data | `linear` | Textures holding data rather than color (normal maps, masks) are stored linear instead of sRGB. Textures used by a material take this from their slot. | `**/*_n.png` |
 | Without mipmaps | `no_mipmaps` | Textures built with no mipmaps: only the full-size image, no smaller copies. For UI and pixel art drawn at their own size; every other texture gets a full mip chain. | `ui/**` |
 | 3D LUTs | `volume_luts` | Color grading LUTs (.cube) built as 3D textures; the others become 2D strips. | `grades/**` |
+| Multi-channel (MSDF) | `msdf` | Fonts built with a multi-channel atlas (MSDF), which keeps glyph corners sharp when text is drawn large. Your text shader must take the median of R, G and B; every other font gets a single-channel atlas (SDF). | `ui/**` |
 | Meshlet vertices | `meshlet_max_vertices` | Most vertices in one meshlet, 3–256 (default 64). Match the output limit of your mesh shader. | |
 | Meshlet triangles | `meshlet_max_triangles` | Most triangles in one meshlet, 4–512 in steps of 4 (default 124). | |
 | Cone weight | `meshlet_cone_weight` | 0–1 (default 0.25). Higher keeps each meshlet's normals close together for better back-face culling; lower makes meshlets more compact. | |

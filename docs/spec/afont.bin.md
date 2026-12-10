@@ -1,7 +1,8 @@
 # `.afont.bin` fonts
 
 A compiled font: glyph metrics, atlas rectangles and kerning for text drawn
-from a signed-distance-field (SDF) atlas, a companion texture. See
+from a signed-distance-field atlas, single-channel (SDF) or multi-channel
+(MSDF), a companion texture. See
 [`docs/features/fonts.md`](../features/fonts.md#build). A
 [chunked file](chunks.md) with format name `AFONT`, version `1`; the content
 follows assetc-cpp's `.hfont` v1.
@@ -23,7 +24,7 @@ size to draw at (pixels on screen, units in the world).
 |-------:|-----:|------------------|----------------------------------------------------------|
 |      0 |    4 | `glyph_count`    | u32, at least 1 (glyph 0 is codepoint 0, the fallback)   |
 |      4 |    4 | `kerning_count`  | u32                                                      |
-|      8 |    8 | `atlas`          | u64, asset ID of the SDF atlas texture                   |
+|      8 |    8 | `atlas`          | u64, asset ID of the atlas texture                       |
 |     16 |    4 | `ascent`         | f32, em above the baseline                               |
 |     20 |    4 | `descent`        | f32, em below the baseline (negative)                    |
 |     24 |    4 | `line_gap`       | f32, em; line advance = `ascent − descent + line_gap`    |
@@ -32,7 +33,7 @@ size to draw at (pixels on screen, units in the world).
 |     36 |    4 | `em_size`        | f32, atlas pixels per em the glyphs were drawn at (`48`) |
 |     40 |    4 | `atlas_width`    | u32, texels                                              |
 |     44 |    4 | `atlas_height`   | u32, texels                                              |
-|     48 |    4 | `flags`          | u32, `0` (bit 0 is reserved for a multi-channel atlas)   |
+|     48 |    4 | `flags`          | u32, bit 0 `msdf`: the atlas is multi-channel ([MSDF](#msdf-atlas)); other bits `0` |
 |     52 |    4 | `reserved`       | u32, `0`                                                 |
 
 ## Glyph (40 bytes)
@@ -61,8 +62,8 @@ has none.
 ## Atlas
 
 The companion texture (asset ID `atlas`) is a [texture](atex.bin.md) in
-`R8G8B8A8_UNORM`, one mip level, holding the distance in R, G and B (alpha
-255); a renderer reads R. A texel value `v` means a distance of
+`R8G8B8A8_UNORM`, one mip level. Without flag bit 0 (**SDF**) it holds the
+distance in R, G and B (alpha 255); a renderer reads R. A texel value `v` means a distance of
 `(v / 255 − edge_value) × distance_range` texels from the outline, positive
 inside the glyph. To draw text, build one quad per glyph from `plane` and
 `uv`, sample the atlas with linear filtering, and turn distance into
@@ -74,3 +75,22 @@ vec2 unit = vec2(distance_range) / vec2(textureSize(atlas, 0));
 float px  = max(0.5 * dot(unit, vec2(1.0) / fwidth(uv)), 1.0);
 float cov = clamp(px * (sd - edge_value) + 0.5, 0.0, 1.0);
 ```
+
+### MSDF atlas
+
+With flag bit 0 the atlas is **multi-channel**: R, G and B each hold a
+distance to some of the outline's edges (see
+[`fonts.md`](../features/fonts.md#msdf)), and A the true distance, encoded
+as above. A renderer takes the median of R, G and B as the distance, which
+keeps corners sharp, and may use A for effects away from the outline
+(outlines, glows, shadows):
+
+```glsl
+vec4 t   = texture(atlas, uv);
+float sd = max(min(t.r, t.g), min(max(t.r, t.g), t.b)); // median
+// then as above: unit, px, cov from sd
+```
+
+A renderer without MSDF support can read A as an SDF atlas's R. The flag
+was reserved for this in version 1, so the version stays `1`; a reader that
+ignores flags and reads R draws an MSDF font wrongly.

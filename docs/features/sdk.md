@@ -115,7 +115,7 @@ into string tables are resolved to `String`s, hashes are kept as `u64`.
 | `material` | `Material` | `*.amat.bin` (version 1 or 2), with its struct data | [`amat.bin.md`](../spec/amat.bin.md) |
 | `mesh` | `Mesh` | `*.amesh.bin`: vertices (normals and tangents unpacked to `f32`), indices, submeshes, material IDs, meshlets, levels of detail, skin, skeleton, locators, color and UV sets, texture paints (`Mesh::paints`; `Paint::distance` turns a distance map's value back into a distance), properties, shapes, regions, paths | [`amesh.bin.md`](../spec/amesh.bin.md) |
 | `anim` | `Animation` | `*.aanim.bin`: clips, channels with their keys, events; plus sampling a channel at a time | [`aanim.bin.md`](../spec/aanim.bin.md) |
-| `font` | `Font` | `*.afont.bin`: metrics, glyphs by codepoint, kerning; plus laying out a line of text | [`afont.bin.md`](../spec/afont.bin.md) |
+| `font` | `Font` | `*.afont.bin`: metrics, glyphs by codepoint, kerning, SDF or MSDF (`is_msdf()`); plus laying out a line of text | [`afont.bin.md`](../spec/afont.bin.md) |
 | `atlas` | `Atlas` | `*.aatlas.bin`: frames by name | [`aatlas.bin.md`](../spec/aatlas.bin.md) |
 | `schema` | `Schema` | `*.aschema.bin` | [`aschema.bin.md`](../spec/aschema.bin.md) |
 | `data` | `Data` | `*.adata.bin`: instances as trees of typed values, ref targets | [`adata.bin.md`](../spec/adata.bin.md) |

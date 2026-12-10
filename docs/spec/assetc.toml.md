@@ -18,6 +18,7 @@ a valid config and uses the defaults below.
 | `input`  | string | `"assets"` | Directory holding source assets.                |
 | `output` | string | `"build"`  | Directory compiled assets are written to.       |
 | `textures` | table | empty     | Per-texture settings, see below.                |
+| `fonts`  | table   | empty      | Per-font settings, see [`[fonts]`](#fonts).      |
 | `meshes` | table   | see below  | Mesh build settings, see below.                 |
 | `environments` | table | see below | HDR environment map lighting, see [`[environments]`](#environments). |
 | `locators` | table | empty     | Shared locators, see [`[locators]`](#locators). |
@@ -39,6 +40,23 @@ for glob syntax and what each setting does.
 
 Patterns (every key but `format` and `quality`) are matched against the source path
 relative to `input`, with its extension (`textures/rock_n.png`).
+
+### `[fonts]`
+
+Per-font settings; see [`docs/features/fonts.md`](../features/fonts.md#build).
+
+| Key    | Type             | Default | Meaning |
+|--------|------------------|---------|---------|
+| `msdf` | array of strings | `[]`    | Globs of fonts (`*.ttf`, `*.otf`) compiled with a multi-channel (MSDF) atlas instead of a single-channel (SDF) one, see [`fonts.md`](../features/fonts.md#msdf). |
+
+Patterns are matched as in [`[textures]`](#textures), against the source
+path relative to `input` with its extension (`ui/inter.ttf`); an invalid one
+fails the build before anything is compiled.
+
+```toml
+[fonts]
+msdf = ["ui/**"]
+```
 
 ### `[meshes]`
 
@@ -178,7 +196,7 @@ settings. Each `[targets.<name>]` table (the name: letters, digits, `_` and
   `<top-level output>-<name>` (`build-mobile`), a sibling of the default
   output, so each target's [stale outputs](../features/build.md#removing-stale-outputs)
   are its own.
-- `textures`, `meshes`, `locators` and `pack` are merged **key by key** into the
+- `textures`, `fonts`, `meshes`, `locators` and `pack` are merged **key by key** into the
   top-level tables: a key the target gives replaces the same key (a list
   replaces the whole list, `meshes.overrides` too); keys it leaves out keep
   their top-level values.
