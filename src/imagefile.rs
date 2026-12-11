@@ -158,6 +158,8 @@ pub enum Resample {
     Lanczos3,
     /// Bilinear, each channel on its own: for data, and quick previews.
     Bilinear,
+    /// Catmull-Rom, each channel on its own: for generated maps and their uploads.
+    CatmullRom,
 }
 
 /// Resizes to `width × height` with the values as stored (no sRGB decoding).
@@ -169,6 +171,7 @@ pub fn resize(image: &Image, width: u32, height: u32, resample: Resample) -> Ima
         filter: match resample {
             Resample::Lanczos3 => Filter::Lanczos3,
             Resample::Bilinear => Filter::Tent,
+            Resample::CatmullRom => Filter::CatmullRom,
         },
         srgb: Some(false),
         premultiply: resample == Resample::Lanczos3,

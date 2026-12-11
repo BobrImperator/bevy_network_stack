@@ -133,6 +133,12 @@ struct UiState {
     make_atlas: Option<crate::groups::AtlasPlan>,
     /// The Generate Texture dialog, open; see docs/features/genai.md#texture.
     gen_texture: Option<gen_texture::GenTexture>,
+    /// GenAI requests running; see docs/features/genai.md#background.
+    genai_jobs: Vec<crate::genai::Job>,
+    /// Maps GenAI could not generate, with why; see docs/features/genai.md#results.
+    genai_marks: HashMap<PathBuf, String>,
+    /// The material maps a confirmation asks to generate: albedo, maps, OpenAI.
+    confirm_material: Option<(PathBuf, Vec<crate::material::Slot>, crate::settings::OpenAi)>,
     /// An Input row being dragged to a folder.
     tree_drag: Option<TreeDrag>,
     /// A failed file operation, shown in the status bar until the next operation or build.
@@ -705,6 +711,9 @@ impl Default for UiState {
             make_material: None,
             make_atlas: None,
             gen_texture: None,
+            genai_jobs: Vec::new(),
+            genai_marks: HashMap::new(),
+            confirm_material: None,
             tree_drag: None,
             notice: None,
             canvas_options: HashMap::new(),
@@ -1508,6 +1517,8 @@ fn shell(
     make_material_dialog(&ctx, &mut state, &project);
     make_atlas_dialog(&ctx, &mut state, &project);
     gen_texture_dialog(&ctx, &mut state, &project);
+    confirm_material(&ctx, &mut state);
+    poll_genai(&ctx, &mut state);
     if let Some(op) = state.edit.take() {
         apply_file_op(&mut state, &project, op);
     }
@@ -1552,6 +1563,7 @@ fn shell(
     if std::mem::take(&mut state.rescan) {
         *trees = FileTrees::scan(&project);
         state.marked.retain(|p| p.exists());
+        state.genai_marks.retain(|p, _| p.exists());
         *assets = Assets::load(&project);
         state.reinspect = true;
     }
@@ -2216,6 +2228,7 @@ fn poll_build(state: &mut UiState) {
     });
     state.build = BuildStatus::Finished(message);
     state.build_marks = marks;
+    state.genai_marks.clear();
     state.rescan = true;
 }
 
@@ -2536,6 +2549,7 @@ fn left_sidebar(ui: &mut Ui, state: &mut UiState, project: &Project, trees: &Fil
                 && state.make_material.is_none()
                 && state.make_atlas.is_none()
                 && state.gen_texture.is_none()
+                && state.confirm_material.is_none()
                 && state.global_settings.is_none()
                 && state.config.is_none()
                 && !state.licenses
@@ -2567,6 +2581,7 @@ fn left_sidebar(ui: &mut Ui, state: &mut UiState, project: &Project, trees: &Fil
                 action: None,
                 scroll_to,
                 marks: (location == Location::Input).then_some(&state.build_marks),
+                genai_marks: (location == Location::Input).then_some(&state.genai_marks),
                 rows: Vec::new(),
                 drag_start: None,
             };
@@ -2586,7 +2601,7 @@ fn left_sidebar(ui: &mut Ui, state: &mut UiState, project: &Project, trees: &Fil
                         return;
                     };
                     response.context_menu(|ui| {
-                        create_items(ui, input, &mut cx.action);
+                        create_items(ui, input, None, &mut cx.action);
                         if cx.can_paste {
                             ui.separator();
                             if menu_item(ui, "Paste", None).clicked() {
@@ -2723,6 +2738,7 @@ fn left_sidebar(ui: &mut Ui, state: &mut UiState, project: &Project, trees: &Fil
                 Some(TreeAction::GenTexture(dir)) => {
                     state.gen_texture = Some(gen_texture::GenTexture::new(dir));
                 }
+                Some(TreeAction::GenMaterial(albedo)) => ask_material(state, albedo),
                 Some(TreeAction::Op(op)) => apply_file_op(state, project, op),
                 None => {}
             }
@@ -3034,6 +3050,8 @@ enum TreeAction {
     MakeMaterial(Vec<PathBuf>),
     /// Opens the Generate Texture dialog for a folder.
     GenTexture(PathBuf),
+    /// Asks to generate the material maps of an albedo image.
+    GenMaterial(PathBuf),
     /// Make Atlas… on these files.
     MakeAtlas(Vec<PathBuf>),
     Op(FileOp),
@@ -3067,6 +3085,8 @@ struct TreeCx<'a> {
     scroll_to: Option<PathBuf>,
     /// The last build's marks, in the Input tree only.
     marks: Option<&'a BuildMarks>,
+    /// Maps GenAI could not generate, in the Input tree only.
+    genai_marks: Option<&'a HashMap<PathBuf, String>>,
     /// Each drawn row: its rect, path and whether it is a folder.
     rows: Vec<(Rect, PathBuf, bool)>,
     /// The row a drag started on this frame.
@@ -3074,7 +3094,8 @@ struct TreeCx<'a> {
 }
 
 /// Menu items creating something in `dir`.
-fn create_items(ui: &mut Ui, dir: &Path, action: &mut Option<TreeAction>) {
+/// The New … and GenAI items; `image` is the image the menu was opened on, alone.
+fn create_items(ui: &mut Ui, dir: &Path, image: Option<&Path>, action: &mut Option<TreeAction>) {
     if menu_item(ui, "New Folder", None).clicked() {
         *action = Some(TreeAction::Op(FileOp::NewFolder(dir.to_path_buf())));
         ui.close();
@@ -3146,7 +3167,17 @@ fn create_items(ui: &mut Ui, dir: &Path, action: &mut Option<TreeAction>) {
             *action = Some(TreeAction::GenTexture(dir.to_path_buf()));
             ui.close();
         }
-        menu_row(ui, "Material", None, false).on_hover_text("Coming soon");
+        match image {
+            Some(image) => {
+                if menu_item(ui, "Material…", None).clicked() {
+                    *action = Some(TreeAction::GenMaterial(image.to_path_buf()));
+                    ui.close();
+                }
+            }
+            None => {
+                menu_row(ui, "Material…", None, false).on_hover_text("Right-click one image");
+            }
+        }
     });
 }
 
@@ -3250,7 +3281,11 @@ fn tree_entry(ui: &mut Ui, node: &Node, depth: usize, chevron: Option<Icon>, cx:
         .is_some_and(|s| s.location == cx.location && s.path == node.path);
     let selected = primary || (cx.editable && cx.marked.contains(&node.path));
     let renaming = cx.rename.as_mut().filter(|r| r.path == node.path);
-    let mark = cx.marks.and_then(|m| m.of(&node.path));
+    let mark = cx
+        .genai_marks
+        .and_then(|m| m.get(&node.path))
+        .map(|e| (CHANNEL_R, e.clone()))
+        .or_else(|| cx.marks.and_then(|m| m.of(&node.path)));
     let (response, done) = tree_row(
         ui,
         egui::Id::new(("tree_row", &node.path)),
@@ -3322,7 +3357,11 @@ fn tree_entry(ui: &mut Ui, node: &Node, depth: usize, chevron: Option<Icon>, cx:
                 }
                 ui.separator();
             }
-            create_items(ui, &dir, &mut cx.action);
+            let image = match group.as_slice() {
+                [one] if one.is_file() && crate::build::is_image(one) => Some(one.as_path()),
+                _ => None,
+            };
+            create_items(ui, &dir, image, &mut cx.action);
             ui.separator();
             if menu_item(ui, "Copy", None).clicked() {
                 cx.action = Some(TreeAction::Op(FileOp::Clip(group.clone())));
@@ -3887,25 +3926,158 @@ fn gen_texture_dialog(ctx: &egui::Context, state: &mut UiState, project: &Projec
         state.gen_texture = None;
         return;
     };
+    let pending = genai_pending(state);
     let Some(dialog) = &mut state.gen_texture else {
         return;
     };
-    match gen_texture::show(ctx, dialog, &input) {
+    match gen_texture::show(ctx, dialog, &input, &pending) {
         gen_texture::End::Open => {}
         gen_texture::End::Cancel => state.gen_texture = None,
-        gen_texture::End::Done(path) => {
+        gen_texture::End::Started(job) => {
             state.gen_texture = None;
-            if let Some(dir) = path.parent() {
-                state.open.insert(dir.to_path_buf());
+            state.genai_jobs.push(job);
+        }
+    }
+}
+
+/// The files GenAI requests still running write.
+fn genai_pending(state: &UiState) -> Vec<PathBuf> {
+    state
+        .genai_jobs
+        .iter()
+        .flat_map(|j| j.targets().iter().cloned())
+        .collect()
+}
+
+/// GenAI → Material… on `albedo`: the maps to generate, asked first; see
+/// docs/features/genai.md#confirmation.
+fn ask_material(state: &mut UiState, albedo: PathBuf) {
+    let name = file_name(&albedo);
+    let openai = match gen_texture::read_openai() {
+        Ok(openai) => openai,
+        Err(e) => {
+            state.notice = Some(format!("Generate Material failed: {e}"));
+            return;
+        }
+    };
+    let pending = genai_pending(state);
+    let maps: Vec<_> = crate::genai::MAPS
+        .into_iter()
+        .filter(|&slot| {
+            !crate::genai::map_exists(&albedo, slot)
+                && !pending.contains(&crate::genai::map_path(&albedo, slot))
+        })
+        .collect();
+    if maps.is_empty() {
+        state.notice = Some(format!(
+            "Generate Material: every map of {name} is already there"
+        ));
+        return;
+    }
+    state.confirm_material = Some((albedo, maps, openai));
+}
+
+fn confirm_material(ctx: &egui::Context, state: &mut UiState) {
+    let Some((albedo, maps, _)) = &state.confirm_material else {
+        return;
+    };
+    let names = |slots: &mut dyn Iterator<Item = crate::material::Slot>| {
+        slots
+            .map(|slot| file_name(&crate::genai::map_path(albedo, slot)))
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    let mut message = format!(
+        "Generates {} from {} with OpenAI: one request per map, sent at once.",
+        names(&mut maps.iter().copied()),
+        file_name(albedo)
+    );
+    let skipped = names(&mut crate::genai::MAPS.into_iter().filter(|s| !maps.contains(s)));
+    if !skipped.is_empty() {
+        message += &format!(" Skipped, already there: {skipped}.");
+    }
+    match dialog(
+        ctx,
+        "confirm_material",
+        "Generate material maps?",
+        &message,
+        "Generate",
+    ) {
+        Some(true) => {
+            if let Some((albedo, maps, openai)) = state.confirm_material.take() {
+                state
+                    .genai_jobs
+                    .push(crate::genai::Job::material(openai, albedo, maps));
             }
-            state.rescan = true;
-            let name = path
-                .file_name()
-                .map(|n| n.to_string_lossy().into_owned())
-                .unwrap_or_default();
-            select(state, Location::Input, path);
-            state.tree_scroll = true;
-            state.notice = Some(format!("Generated {name}"));
+        }
+        Some(false) => state.confirm_material = None,
+        None => {}
+    }
+}
+
+/// Reports the GenAI jobs that ended; see docs/features/genai.md#background.
+fn poll_genai(ctx: &egui::Context, state: &mut UiState) {
+    if state.genai_jobs.is_empty() {
+        return;
+    }
+    ctx.request_repaint_after(Duration::from_millis(250));
+    let mut i = 0;
+    while i < state.genai_jobs.len() {
+        let Some(outcomes) = state.genai_jobs[i].finished() else {
+            i += 1;
+            continue;
+        };
+        let job = state.genai_jobs.remove(i);
+        state.rescan = true;
+        if let Some(dir) = job.source.parent() {
+            state.open.insert(dir.to_path_buf());
+        }
+        let source = file_name(&job.source);
+        match job.kind {
+            crate::genai::JobKind::Texture => match &outcomes[0].error {
+                None => {
+                    select(state, Location::Input, job.source.clone());
+                    state.tree_scroll = true;
+                    state.notice = Some(format!("Generated {source}"));
+                }
+                Some(e) => state.notice = Some(format!("Generate Texture failed: {e}")),
+            },
+            crate::genai::JobKind::Material => {
+                for o in &outcomes {
+                    if let (Some(e), true) = (&o.error, o.written) {
+                        state
+                            .genai_marks
+                            .insert(o.path.clone(), format!("error: GenAI: {e}"));
+                    }
+                }
+                let failed: Vec<&crate::genai::Outcome> =
+                    outcomes.iter().filter(|o| o.error.is_some()).collect();
+                state.notice = Some(if outcomes.iter().all(|o| !o.written) {
+                    let e = failed
+                        .first()
+                        .and_then(|o| o.error.clone())
+                        .unwrap_or_default();
+                    format!("Generate Material failed: {e}")
+                } else if failed.is_empty() {
+                    format!("Generated {} maps of {source}", outcomes.len())
+                } else {
+                    let slots: Vec<String> = failed
+                        .iter()
+                        .filter_map(|o| {
+                            crate::genai::MAPS
+                                .into_iter()
+                                .find(|&s| crate::genai::map_path(&job.source, s) == o.path)
+                                .map(|s| s.label().to_lowercase())
+                        })
+                        .collect();
+                    format!(
+                        "Generated {} maps of {source}, {} failed: {}",
+                        outcomes.len() - failed.len(),
+                        failed.len(),
+                        slots.join(", ")
+                    )
+                });
+            }
         }
     }
 }

@@ -1,7 +1,6 @@
 //! The Generate Texture dialog; see docs/features/genai.md#texture.
 
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use bevy_egui::egui::{self, Align, Frame, Key, Layout, Modifiers, RichText, Stroke, TextEdit};
@@ -16,9 +15,6 @@ const WIDTH: f32 = 560.0;
 /// How often the settings file is read again while the dialog is open.
 const SETTINGS_EVERY: Duration = Duration::from_secs(1);
 
-/// A request's answer, filled in by its thread.
-type Answer = Arc<Mutex<Option<Result<Vec<u8>, String>>>>;
-
 pub struct GenTexture {
     /// The folder the texture is written to.
     pub dir: PathBuf,
@@ -27,10 +23,6 @@ pub struct GenTexture {
     /// OpenAI as the settings give it, or why not, read at `read_at`.
     openai: Result<OpenAi, String>,
     read_at: Instant,
-    /// The last request's failure.
-    error: Option<String>,
-    /// The request in flight: its answer once it has one.
-    job: Option<Answer>,
     focused: bool,
 }
 
@@ -38,8 +30,8 @@ pub struct GenTexture {
 pub enum End {
     Open,
     Cancel,
-    /// The texture was written to this path.
-    Done(PathBuf),
+    /// Generating in the background.
+    Started(crate::genai::Job),
 }
 
 impl GenTexture {
@@ -50,8 +42,6 @@ impl GenTexture {
             prompt: genai::TEXTURE_PROMPT.into(),
             openai: read_openai(),
             read_at: Instant::now(),
-            error: None,
-            job: None,
             focused: false,
         }
     }
@@ -60,13 +50,18 @@ impl GenTexture {
         genai::texture_path(&self.dir, &self.name)
     }
 
-    /// The first reason Generate is disabled, as the dialog shows it.
-    fn problem(&self) -> Option<String> {
+    /// The first reason Generate is disabled, as the dialog shows it; `pending` are the files
+    /// requests still running write.
+    fn problem(&self, pending: &[PathBuf]) -> Option<String> {
         if let Some(p) = genai::name_problem(&self.name) {
             return Some(p);
         }
-        if self.path().exists() {
+        let path = self.path();
+        if path.exists() {
             return Some(format!("{}.png already exists", self.name));
+        }
+        if pending.contains(&path) {
+            return Some(format!("{}.png is being generated", self.name));
         }
         if let Some(p) = genai::prompt_problem(&self.prompt) {
             return Some(p);
@@ -74,43 +69,18 @@ impl GenTexture {
         self.openai.as_ref().err().cloned()
     }
 
-    fn start(&mut self) {
-        let Ok(openai) = self.openai.clone() else {
-            return;
-        };
-        let prompt = self.prompt.clone();
-        let job: Answer = Arc::new(Mutex::new(None));
-        let answer = Arc::clone(&job);
-        std::thread::spawn(move || {
-            let result = genai::generate_texture(&openai, &prompt);
-            if let Ok(mut slot) = answer.lock() {
-                *slot = Some(result);
-            }
-        });
-        self.job = Some(job);
-        self.error = None;
-    }
-
-    /// The finished request's result, written to disk.
-    fn poll(&mut self) -> Option<Result<PathBuf, String>> {
-        let job = self.job.as_ref()?;
-        let answer = match job.lock() {
-            Ok(mut slot) => slot.take()?,
-            Err(_) => Err("The request stopped without an answer".into()),
-        };
-        let result = match answer {
-            Err(e) => Err(e),
-            Ok(bytes) => {
-                let path = self.path();
-                genai::write_new(&path, &bytes).map(|()| path)
-            }
-        };
-        self.job = None;
-        Some(result)
+    fn start(&self) -> Option<genai::Job> {
+        let openai = self.openai.clone().ok()?;
+        Some(genai::Job::texture(
+            openai,
+            self.prompt.clone(),
+            self.path(),
+        ))
     }
 }
 
-fn read_openai() -> Result<OpenAi, String> {
+/// OpenAI as the settings give it, or why it cannot be used.
+pub fn read_openai() -> Result<OpenAi, String> {
     let settings = settings::load().map_err(|e| e.to_string())?;
     settings.openai().ok_or_else(|| {
         let at = settings::path()
@@ -123,20 +93,17 @@ fn read_openai() -> Result<OpenAi, String> {
     })
 }
 
-pub fn show(ctx: &egui::Context, dialog: &mut GenTexture, input: &Path) -> End {
-    match dialog.poll() {
-        Some(Ok(path)) => return End::Done(path),
-        Some(Err(e)) => dialog.error = Some(e),
-        None => {}
-    }
-    let busy = dialog.job.is_some();
-    if busy {
-        ctx.request_repaint_after(Duration::from_millis(100));
-    } else if dialog.read_at.elapsed() >= SETTINGS_EVERY {
+pub fn show(
+    ctx: &egui::Context,
+    dialog: &mut GenTexture,
+    input: &Path,
+    pending: &[PathBuf],
+) -> End {
+    if dialog.read_at.elapsed() >= SETTINGS_EVERY {
         dialog.openai = read_openai();
         dialog.read_at = Instant::now();
     }
-    let problem = dialog.problem();
+    let problem = dialog.problem(pending);
     // Taken before the prompt field sees it, so it does not add a new line.
     let shortcut = ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::Enter));
     let frame = Frame::window(&ctx.global_style())
@@ -144,7 +111,7 @@ pub fn show(ctx: &egui::Context, dialog: &mut GenTexture, input: &Path) -> End {
         .stroke(Stroke::new(1.0, STROKE))
         .corner_radius(8)
         .inner_margin(24);
-    let mut generate = shortcut && !busy && problem.is_none();
+    let mut generate = shortcut && problem.is_none();
     let mut end = End::Open;
     egui::Modal::new(egui::Id::new("gen_texture"))
         .frame(frame)
@@ -152,21 +119,15 @@ pub fn show(ctx: &egui::Context, dialog: &mut GenTexture, input: &Path) -> End {
             ui.set_width(WIDTH);
             ui.label(RichText::new("Generate Texture").size(16.0).color(TEXT));
             ui.add_space(12.0);
-            ui.add_enabled_ui(!busy, |ui| fields(ui, dialog, input));
+            fields(ui, dialog, input);
             ui.add_space(8.0);
-            if busy {
-                ui.horizontal(|ui| {
-                    ui.spinner();
-                    ui.label(RichText::new("Generating…").size(13.0).color(TEXT_WEAK));
-                });
-            } else if let Some(text) = dialog.error.as_ref().or(problem.as_ref()) {
+            if let Some(text) = &problem {
                 ui.add(egui::Label::new(RichText::new(text).size(13.0).color(CHANNEL_R)).wrap());
             }
             ui.add_space(24.0);
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 ui.spacing_mut().item_spacing.x = 8.0;
-                let enabled = !busy && problem.is_none();
-                if dialog_button(ui, "Generate", true, enabled).clicked() {
+                if dialog_button(ui, "Generate", true, problem.is_none()).clicked() {
                     generate = true;
                 }
                 if dialog_button(ui, "Cancel", false, true).clicked() {
@@ -178,8 +139,11 @@ pub fn show(ctx: &egui::Context, dialog: &mut GenTexture, input: &Path) -> End {
     if ctx.input(|i| i.key_pressed(Key::Escape)) {
         end = End::Cancel;
     }
-    if generate && matches!(end, End::Open) {
-        dialog.start();
+    if generate
+        && matches!(end, End::Open)
+        && let Some(job) = dialog.start()
+    {
+        end = End::Started(job);
     }
     end
 }

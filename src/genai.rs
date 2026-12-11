@@ -3,12 +3,17 @@
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use base64::Engine;
 use serde_json::{Value, json};
 
+use assetc_colors::Image as ColorImage;
+use imgio::Format;
+
+use crate::imagefile::Resample;
+use crate::material::Slot;
 use crate::settings::OpenAi;
 
 /// The part of the texture prompt the user replaces.
@@ -77,9 +82,34 @@ pub fn generate_texture(openai: &OpenAi, prompt: &str) -> Result<Vec<u8>, String
         "background": "opaque",
         "output_format": "png",
     });
+    request_image(openai, "images/generations", body)
+}
+
+/// A PNG of `prompt` applied to `image` (a PNG), in `size`, from OpenAI's image edit API.
+pub fn edit_image(
+    openai: &OpenAi,
+    prompt: &str,
+    image: &[u8],
+    size: &str,
+) -> Result<Vec<u8>, String> {
+    let data = base64::engine::general_purpose::STANDARD.encode(image);
+    let body = json!({
+        "model": openai.image_model,
+        "prompt": prompt,
+        "images": [{ "image_url": format!("data:image/png;base64,{data}") }],
+        "n": 1,
+        "size": size,
+        "background": "opaque",
+        "output_format": "png",
+    });
+    request_image(openai, "images/edits", body)
+}
+
+/// Posts `body` to `<base_url>/<endpoint>` and returns the answer's PNG.
+fn request_image(openai: &OpenAi, endpoint: &str, body: Value) -> Result<Vec<u8>, String> {
     let agent = agent();
     let mut request = agent
-        .post(format!("{}/images/generations", openai.base_url))
+        .post(format!("{}/{endpoint}", openai.base_url))
         .header("Authorization", format!("Bearer {}", openai.api_key));
     if let Some(org) = &openai.organization {
         request = request.header("OpenAI-Organization", org);
@@ -113,6 +143,314 @@ pub fn generate_texture(openai: &OpenAi, prompt: &str) -> Result<Vec<u8>, String
         return Err("OpenAI answered with an image that is not a PNG".into());
     }
     Ok(bytes)
+}
+
+// Material maps; see docs/features/genai.md#material.
+
+/// The maps a material gets from its albedo, in order.
+pub const MAPS: [Slot; 6] = [
+    Slot::Normal,
+    Slot::Roughness,
+    Slot::Height,
+    Slot::Occlusion,
+    Slot::Metallic,
+    Slot::Opacity,
+];
+
+/// Longest side of the albedo sent.
+pub const UPLOAD_MAX: u32 = 1536;
+
+const MAP_COMMON: &str = "The attached image is the albedo (base color) texture of a PBR \
+material. Generate its {map} map: the same surface, pixel-aligned with the attached image, with \
+the same framing, composition and scale, every feature in exactly the same place. Treat the \
+image as a flat texture seen straight on. Output only the map: no text, labels, borders, frames, \
+lighting or shading that is not part of the map.";
+
+/// The part of a map's prompt that is its own.
+pub fn map_rules(slot: Slot) -> &'static str {
+    match slot {
+        Slot::Normal => {
+            "Tangent-space normal map in the OpenGL convention (+Y up): red is X \
+(right), green is Y (up: surfaces facing the top of the image are brighter in green), blue is Z \
+(out of the surface). A flat surface is exactly RGB (128, 128, 255). Derive the relief from the \
+albedo's shapes: raised details, grooves, cracks, seams and edges, with smooth slopes. No colors \
+other than this encoding, no baked lighting or shadows. Where the albedo is an empty pure black \
+background, output flat RGB (128, 128, 255)."
+        }
+        Slot::Roughness => {
+            "Grayscale roughness map: black is perfectly smooth and glossy, white \
+is fully rough and matte. Judge each material in the albedo: polished metal, glass, wet, \
+varnished or lacquered areas dark; stone, wood, fabric, concrete, dirt and rust light; \
+scratches, wear and grime vary it. Where the albedo is an empty pure black background, output \
+white."
+        }
+        Slot::Height => {
+            "Grayscale height (displacement) map: white is highest, black lowest, \
+mid gray the base surface. Smooth, continuous values following the albedo's forms: raised \
+details lighter, grooves, cracks and gaps darker. No lighting or shadows. Where the albedo is an \
+empty pure black background, output black."
+        }
+        Slot::Occlusion => {
+            "Grayscale ambient occlusion map: white is fully exposed to ambient \
+light, darker are crevices, cavities, contact points and deep grooves where ambient light is \
+blocked. Mostly white with soft darkening in recesses; no directional light or cast shadows. \
+Where the albedo is an empty pure black background, output white."
+        }
+        Slot::Metallic => {
+            "Grayscale metallic map: white is bare metal, black is non-metal \
+(paint, wood, stone, plastic, fabric, rust, dirt). Nearly binary: pure black or pure white, \
+gray only where the two blend at edges. Where the albedo is an empty pure black background, \
+output black."
+        }
+        Slot::Opacity => {
+            "Grayscale opacity (alpha) map: white is fully opaque surface, black is \
+fully transparent (holes, gaps, cut-out shapes and empty background), gray only for \
+semi-transparent parts such as thin fabric or glass, and anti-aliased edges. Where the albedo is \
+an empty pure black background, output black."
+        }
+        Slot::BaseColor | Slot::Emissive => "",
+    }
+}
+
+/// The whole prompt of a map.
+pub fn map_prompt(slot: Slot) -> String {
+    let map = slot.label().to_lowercase();
+    format!(
+        "{}\n\n{}",
+        MAP_COMMON.replace("{map}", &map),
+        map_rules(slot)
+    )
+}
+
+/// The material name of an albedo file: its name without the last extension.
+pub fn material_name(albedo: &Path) -> String {
+    albedo
+        .file_stem()
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or_default()
+}
+
+/// The file a map of `albedo` is written to.
+pub fn map_path(albedo: &Path, slot: Slot) -> PathBuf {
+    let suffix = slot.suffix().unwrap_or_default();
+    albedo.with_file_name(format!("{}.{suffix}.png", material_name(albedo)))
+}
+
+/// Whether the folder of `albedo` already has a file for `slot` by name, with any texture
+/// source extension.
+pub fn map_exists(albedo: &Path, slot: Slot) -> bool {
+    let Some(dir) = albedo.parent() else {
+        return false;
+    };
+    let prefix = format!(
+        "{}.{}.",
+        material_name(albedo),
+        slot.suffix().unwrap_or_default()
+    );
+    fs::read_dir(dir).is_ok_and(|entries| {
+        entries.flatten().any(|e| {
+            let path = e.path();
+            e.file_name()
+                .to_string_lossy()
+                .strip_prefix(&prefix)
+                .is_some_and(|rest| !rest.contains('.') && crate::build::is_texture_source(&path))
+        })
+    })
+}
+
+/// The standard size nearest the aspect ratio of a `width` × `height` image.
+pub fn request_size(width: u32, height: u32) -> &'static str {
+    let aspect = width as f32 / height.max(1) as f32;
+    if aspect >= 1.25 {
+        "1536x1024"
+    } else if aspect <= 0.8 {
+        "1024x1536"
+    } else {
+        "1024x1024"
+    }
+}
+
+/// The albedo as uploaded: at most `UPLOAD_MAX` on its longest side, as PNG.
+pub fn upload_png(albedo: &ColorImage) -> Result<Vec<u8>, String> {
+    let longest = albedo.width.max(albedo.height);
+    if longest <= UPLOAD_MAX {
+        return crate::imagefile::encode_png(albedo);
+    }
+    let scale = |v: u32| {
+        ((u64::from(v) * u64::from(UPLOAD_MAX)).div_ceil(u64::from(longest)) as u32).max(1)
+    };
+    let small = crate::imagefile::resize(
+        albedo,
+        scale(albedo.width),
+        scale(albedo.height),
+        Resample::CatmullRom,
+    );
+    crate::imagefile::encode_png(&small)
+}
+
+/// A map's answer as written: resized to `width` × `height` with Catmull-Rom, grayscale for
+/// every map but the normal map.
+pub fn finish_map(answer: &[u8], slot: Slot, width: u32, height: u32) -> Result<Vec<u8>, String> {
+    let (image, _) = crate::imagefile::decode(answer, "png")?;
+    let image = crate::imagefile::resize(&image, width, height, Resample::CatmullRom);
+    let pixels = image.pixels.as_chunks::<4>().0;
+    let (format, data): (Format, Vec<u8>) = if slot == Slot::Normal {
+        let rgb = pixels.iter().flat_map(|p| [p[0], p[1], p[2]]);
+        (Format::Rgb8Unorm, rgb.collect())
+    } else {
+        let luma = pixels.iter().map(|p| {
+            let y = 0.2126 * f32::from(p[0]) + 0.7152 * f32::from(p[1]) + 0.0722 * f32::from(p[2]);
+            y.round().clamp(0.0, 255.0) as u8
+        });
+        (Format::R8Unorm, luma.collect())
+    };
+    encode(format, width, height, &data)
+}
+
+/// A fully red PNG, written for a map that failed.
+pub fn red_png(width: u32, height: u32) -> Result<Vec<u8>, String> {
+    let data: Vec<u8> = std::iter::repeat_n([255, 0, 0], (width * height) as usize)
+        .flatten()
+        .collect();
+    encode(Format::Rgb8Unorm, width, height, &data)
+}
+
+fn encode(format: Format, width: u32, height: u32, data: &[u8]) -> Result<Vec<u8>, String> {
+    let surface = imgio::Surface::new(format, width, height, data).map_err(|e| e.to_string())?;
+    imgio::file::encode(imgio::file::FileFormat::Png, &surface)
+        .map(|b| b.to_vec())
+        .map_err(|e| e.to_string())
+}
+
+// Background requests; see docs/features/genai.md#background.
+
+/// What a job makes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum JobKind {
+    Texture,
+    /// The maps of the albedo at `Job::source`.
+    Material,
+}
+
+/// How one target of a job ended.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Outcome {
+    pub path: PathBuf,
+    /// Why it failed.
+    pub error: Option<String>,
+    /// Whether a file was written (a red one for a failed map).
+    pub written: bool,
+}
+
+/// One target's outcome, filled in by its thread.
+type Outcomes = Arc<Mutex<Vec<Option<Outcome>>>>;
+
+/// Requests running in the background for one texture or one material.
+pub struct Job {
+    pub kind: JobKind,
+    /// The texture written, or the material's albedo.
+    pub source: PathBuf,
+    targets: Vec<PathBuf>,
+    outcomes: Outcomes,
+}
+
+impl Job {
+    fn new(kind: JobKind, source: PathBuf, targets: Vec<PathBuf>) -> Self {
+        let outcomes = Arc::new(Mutex::new(vec![None; targets.len()]));
+        Self {
+            kind,
+            source,
+            targets,
+            outcomes,
+        }
+    }
+
+    /// The files it writes.
+    pub fn targets(&self) -> &[PathBuf] {
+        &self.targets
+    }
+
+    /// Every outcome, once all have ended.
+    pub fn finished(&self) -> Option<Vec<Outcome>> {
+        let outcomes = self.outcomes.lock().ok()?;
+        outcomes.iter().cloned().collect()
+    }
+
+    fn reporter(&self, i: usize) -> impl Fn(Outcome) + Send + 'static {
+        let outcomes = Arc::clone(&self.outcomes);
+        move |outcome| {
+            if let Ok(mut all) = outcomes.lock() {
+                all[i] = Some(outcome);
+            }
+        }
+    }
+
+    /// Generates `prompt` into `path`.
+    pub fn texture(openai: OpenAi, prompt: String, path: PathBuf) -> Self {
+        let job = Self::new(JobKind::Texture, path.clone(), vec![path.clone()]);
+        let report = job.reporter(0);
+        std::thread::spawn(move || {
+            let result =
+                generate_texture(&openai, &prompt).and_then(|bytes| write_new(&path, &bytes));
+            report(Outcome {
+                written: result.is_ok(),
+                error: result.err(),
+                path,
+            });
+        });
+        job
+    }
+
+    /// Generates the `maps` of `albedo`, one request each, all at once.
+    pub fn material(openai: OpenAi, albedo: PathBuf, maps: Vec<Slot>) -> Self {
+        let targets = maps.iter().map(|&slot| map_path(&albedo, slot)).collect();
+        let job = Self::new(JobKind::Material, albedo.clone(), targets);
+        let reporters: Vec<_> = (0..maps.len()).map(|i| job.reporter(i)).collect();
+        std::thread::spawn(move || {
+            let prepared = crate::imagefile::read(&albedo)
+                .and_then(|(image, _)| Ok((upload_png(&image)?, image.width, image.height)));
+            let (upload, width, height) = match prepared {
+                Ok(p) => p,
+                Err(e) => {
+                    for (slot, report) in maps.iter().zip(reporters) {
+                        report(Outcome {
+                            path: map_path(&albedo, *slot),
+                            error: Some(e.clone()),
+                            written: false,
+                        });
+                    }
+                    return;
+                }
+            };
+            let upload = Arc::new(upload);
+            let size = request_size(width, height);
+            for (slot, report) in maps.into_iter().zip(reporters) {
+                let (openai, upload) = (openai.clone(), Arc::clone(&upload));
+                let path = map_path(&albedo, slot);
+                std::thread::spawn(move || {
+                    let result = edit_image(&openai, &map_prompt(slot), &upload, size)
+                        .and_then(|answer| finish_map(&answer, slot, width, height))
+                        .and_then(|png| write_new(&path, &png));
+                    report(match result {
+                        Ok(()) => Outcome {
+                            path,
+                            error: None,
+                            written: true,
+                        },
+                        Err(e) => Outcome {
+                            // Still a file, fully red, so the gap shows.
+                            written: red_png(width, height)
+                                .and_then(|png| write_new(&path, &png))
+                                .is_ok(),
+                            error: Some(e),
+                            path,
+                        },
+                    });
+                });
+            }
+        });
+        job
+    }
 }
 
 enum Image<'a> {
