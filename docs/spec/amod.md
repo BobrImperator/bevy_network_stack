@@ -29,6 +29,20 @@ A key set here wins over [`assetc.toml`](assetc.toml.md#meshes) (its
 defaults and `[[meshes.overrides]]`); a key left out keeps the project's
 value.
 
+## `[materials]`
+
+For glTF models; see [`docs/features/models.md`](../features/models.md#assigned-materials).
+Materials from the input that replace the model's own:
+
+| Key       | Type   | Meaning |
+|-----------|--------|---------|
+| `none`    | string | an `.amat` for the triangle primitives that have no material |
+| `replace` | table  | one key per model material, by its [build name](../features/models.md#names) (`Steel`, `material_2`): the `.amat` used instead |
+
+Paths are relative to the model's folder, `/`-separated, and must name an
+existing `.amat` file inside `input`. Both keys are optional; an empty
+`[materials]` is not written.
+
 ## `[[locators]]`
 
 For glTF models; see [`docs/features/locators.md`](../features/locators.md).
@@ -228,6 +242,8 @@ stats = { hp = 40, armor = 2 }
 ## Written form
 
 assetc writes the `[mesh]` keys that are set, in the order listed, then
+`[materials]` (`none` when set, then `[materials.replace]` sorted by name)
+when either is set, then
 `[properties]` (sorted by key) when there are any, then each
 locator as a `[[locators]]` table (`name`, `tags` when there are any,
 `joint` when set, `translation`,
@@ -254,6 +270,12 @@ each table preceded by a blank line except the first:
 [mesh]
 meshlet_max_vertices = 128
 meshlet_max_triangles = 256
+
+[materials]
+none = "../materials/plastic.amat"
+
+[materials.replace]
+Steel = "../materials/steel.amat"
 
 [properties]
 mass = 80.0

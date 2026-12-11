@@ -154,6 +154,7 @@ input-relative ones stay input-relative.
 | `.ashader` | `params.schema`, `[stages] fragment`, `vertex` | |
 | `.acmat` | `shader`, `[textures]` paths (strings or `path` of a table) | |
 | `.amat` | `[textures]` paths | |
+| `.amod` | `[materials]` paths (`none`, every `replace` value) | |
 | `.gltf` | `buffers[].uri`, `images[].uri` (with `%20` for spaces, as the model reader) | |
 | `.amipmap` | `[files]` paths | |
 | assetc sources above, `.aschema` and `.anoise` | | any other string value that is exactly the input-relative path of a moved file or folder: [`asset<K>`](../aschema.md) values (in instances, struct values, `[params]`, schema defaults) and an `.amod` locator's `preview` |

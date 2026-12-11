@@ -89,6 +89,25 @@ a shape.
   fails the canvas shows `Could not load the model: <error>`.
 - Each new inspection of the file (selecting it, a rescan) reloads it from
   disk, so changes made in another program show up.
+- **Assigned materials** (see [Assigned materials](#assigned-materials))
+  replace the model's own in the view: the primitives using a replaced
+  material, and with `none` those without one, are drawn with the `.amat`'s
+  values and textures exactly as its [material preview](materials.md#3d-preview)
+  shows them (textures from their sources, ORM and opacity packed, alpha
+  mode). An `.amat` that cannot be read leaves the model's own material.
+- **Gradient tint** (the Parameters tab's Materials section, when not Off):
+  every material of the model, own or assigned, has its base color texture
+  multiplied by the gradient along V, so the color drawn is base color
+  factor × texture × gradient(`t`), with `t = 1 − fract(v)` (the gradient's
+  first stop at the bottom of the texture, `v = 1`, as glTF UVs run down).
+  It is computed on the CPU: the base color texture (a glTF material's
+  decoded from the file, an assigned one's from its source), scaled to at
+  most 2048 px on its longer side and to at least the gradient cell's
+  height, has each row `y` of `h` multiplied by the gradient at `t = 1 −
+  (y + 0.5) / h`; a material without one gets the gradient alone (1 px
+  wide, the cell's height). The gradient's colors are its cell's first
+  column as built (stops, dithering, modifiers). Region, color set and
+  texture paint views draw over it as before.
 
 ### Show
 
@@ -173,11 +192,34 @@ and `TEXT_WEAK` when it comes from the project.
   | Regularize      | Prefer evenly sized triangles, at some cost to accuracy. |
   | Prune           | Remove small, disconnected pieces while simplifying, when they are too small to matter. |
 
+- **Materials** section (collapsible, open), after Levels of detail; see
+  [Assigned materials](#assigned-materials):
+  - One row per material the model's triangles use, in file order, labeled
+    with its [build name](#names). The control is a
+    [file picker](gui.md#file-pickers): **Model's own** (the default, in
+    `TEXT_WEAK`), then every `.amat` in `input`, as the path from the
+    model's folder (`../materials/steel.amat`), sorted. Choosing one writes
+    it to `[materials.replace]`; **Model's own** removes it. The label is
+    `ACCENT` when the sidecar sets it, with a Reset button.
+  - A **No material** row when some triangle primitive has no material
+    (so a model without any material has only this row): **None** (the
+    default) or an `.amat`, written to `[materials] none`.
+  - **Gradient tint**: a file picker with **Off** (the default), then every
+    gradient of every `.agradient` in `input`, as `<input path> ›
+    <gradient name>` (`Gradient <n>` when unnamed), sorted by path, then
+    in file order. Preview only (see [Preview](#preview)): not saved and not
+    built; kept per model for the session.
+  - Hints: *Use this material instead of the model's own, when building and
+    in the preview.* (material rows), *Material for the parts of the model
+    that have none.* (No material), *Preview only: multiplies each
+    material's base color by this gradient along the texture's V. Not saved,
+    not built.* (Gradient tint).
 - A weak line saying where the values come from: `Project settings
   (assetc.toml)`, or `Set for this file (<file>.amod)` when the sidecar sets
-  any.
-- A **Use project settings** button, enabled when the sidecar sets a value:
-  it removes them (and the file when nothing else is left in it).
+  any mesh setting.
+- A **Use project settings** button, enabled when the sidecar sets a mesh
+  setting: it removes them (and the file when nothing else is left in it).
+  Assigned materials stay.
 - Changing a value writes it to the sidecar (creating it), saved like noise
   parameters (see [`noise.md`](noise.md#saving)); the file is then inspected
   again. If `assetc.toml` `[meshes]` or the sidecar is invalid, the tab shows
@@ -516,4 +558,28 @@ Each used glTF material becomes an `.amat.bin` with:
 - When occlusion and metallic-roughness are different images they must have
   the same size, otherwise the build fails for the model.
 - `texCoord` sets other than 0 and `KHR_texture_transform` are ignored.
-- Submeshes without a material have none (`0xFFFFFFFF`).
+- Submeshes without a material have none (`0xFFFFFFFF`), unless one is
+  [assigned](#assigned-materials).
+
+### Assigned materials
+
+A model's `.amod` [`[materials]`](../spec/amod.md#materials) (set in the
+[Parameters tab](#parameters-tab)) puts materials from the input in place
+of its own:
+
+- A model material named in `replace` is not compiled: its `.amat.bin`, and
+  textures and ORM textures only it uses, are not written. Its submeshes
+  use the assigned material: `MATERIAL` lists the asset ID of its
+  `<dir>/<name>.amat.bin` (built from the `.amat` as any
+  [material](materials.md)) in its place.
+- With `none`, submeshes without a material use that material instead of
+  `0xFFFFFFFF`.
+- Several slots may share one assigned material; it is listed once in
+  `MATERIAL`, at its first use.
+- The build line counts only the materials the model writes itself.
+- A path that is not an existing `.amat` in `input` fails the model:
+  `[materials] Steel = "steel.amat" is not a material (.amat) in input`
+  (`[materials] none = …` for `none`).
+- A `replace` name the model has no material by (renamed in the DCC tool)
+  is a warning, `[materials] Paint: no material by that name in the model`,
+  and is ignored.
