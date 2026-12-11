@@ -378,9 +378,8 @@ pub fn run_cached(
                 (input, source),
                 &dest,
                 (format, *color, *usage),
-                *mipmaps,
+                (*mipmaps, custom.as_ref()),
                 *flip_green,
-                custom.as_ref(),
                 (alpha.as_deref(), *coverage),
                 warnings,
             )
@@ -1215,9 +1214,8 @@ fn compile_texture(
     (input, source): (&Path, &str),
     dest: &Path,
     color: (Target, ColorSpace, Usage),
-    mipmaps: bool,
+    (mipmaps, custom): (bool, Option<&crate::mipmap::Chain>),
     flip_green: bool,
-    custom: Option<&crate::mipmap::Chain>,
     (alpha, coverage): (Option<&str>, Option<f32>),
     warnings: &mut Vec<String>,
 ) -> Result<(usize, usize, bool), String> {
@@ -2030,7 +2028,7 @@ mod tests {
     }
 
     /// A gray `w × h` PNG whose red is `value(x, y)`.
-    fn gray(path: &Path, w: u32, h: u32, value: impl Fn(u32, u32) -> u8) {
+    fn gray_by(path: &Path, w: u32, h: u32, value: impl Fn(u32, u32) -> u8) {
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         let image = Image::from_fn(w, h, |x, y| {
             let v = value(x, y);
@@ -2044,7 +2042,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let (input, output) = (dir.path().join("assets"), dir.path().join("build"));
         png(&input.join("leaves.png"), 4, 4);
-        gray(&input.join("leaves.a.png"), 4, 4, |x, _| {
+        gray_by(&input.join("leaves.a.png"), 4, 4, |x, _| {
             if x < 2 { 255 } else { 0 }
         });
         let outcome = run(&input, &output, &rgba()).unwrap();
@@ -2079,7 +2077,7 @@ mod tests {
     fn an_opacity_map_alone_is_white() {
         let dir = tempfile::tempdir().unwrap();
         let (input, output) = (dir.path().join("assets"), dir.path().join("build"));
-        gray(&input.join("fence.a.png"), 4, 4, |x, y| {
+        gray_by(&input.join("fence.a.png"), 4, 4, |x, y| {
             ((x + y) * 30) as u8
         });
         let outcome = run(&input, &output, &rgba()).unwrap();
@@ -2096,7 +2094,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let (input, output) = (dir.path().join("assets"), dir.path().join("build"));
         png(&input.join("a.png"), 4, 4);
-        gray(&input.join("a.a.png"), 8, 8, |_, _| 255);
+        gray_by(&input.join("a.a.png"), 8, 8, |_, _| 255);
         let outcome = run(&input, &output, &rgba()).unwrap();
         assert_eq!(outcome.failures.len(), 1);
         assert_eq!(
@@ -2106,7 +2104,7 @@ mod tests {
 
         let translucent = Image::from_fn(4, 4, |_, _| [9, 9, 9, 100]);
         crate::imagefile::tests::png(&input.join("a.png"), &translucent);
-        gray(&input.join("a.a.png"), 4, 4, |_, _| 255);
+        gray_by(&input.join("a.a.png"), 4, 4, |_, _| 255);
         let outcome = run(&input, &output, &rgba()).unwrap();
         assert!(outcome.failures.is_empty(), "{:?}", outcome.failures);
         assert_eq!(outcome.warnings.len(), 1);
@@ -2123,7 +2121,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let (input, output) = (dir.path().join("assets"), dir.path().join("build"));
         png(&input.join("a.png"), 4, 4);
-        gray(&input.join("a.a.png"), 4, 4, |_, _| 255);
+        gray_by(&input.join("a.a.png"), 4, 4, |_, _| 255);
         fs::write(input.join("a.png.amipmap"), "levels = 2\n").unwrap();
         let outcome = run(&input, &output, &rgba()).unwrap();
         let messages: Vec<_> = outcome

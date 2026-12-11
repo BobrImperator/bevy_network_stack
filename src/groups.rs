@@ -558,6 +558,9 @@ mod tests {
         assert_eq!(slot("rock_wall_arm_4k", "rock_wall"), None);
         assert_eq!(slot("brick.ao", "brick"), Some(Slot::Occlusion));
         assert_eq!(slot("brick", "brick"), Some(Slot::BaseColor));
+        assert_eq!(slot("Leaves_2K_Opacity", "Leaves"), Some(Slot::Opacity));
+        assert_eq!(slot("leaves.a", "leaves"), Some(Slot::Opacity));
+        assert_eq!(slot("leaves_mask", "leaves"), None);
         assert_eq!(slot("brick_preview", "brick"), None);
         assert_eq!(slot("brick_extra", "brick"), None);
         assert!(guess_slot("wall_NormalDX", "wall").dx);
