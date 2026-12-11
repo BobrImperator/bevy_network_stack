@@ -795,6 +795,29 @@ mod tests {
         }
     }
 
+    fn engine(base_url: String) -> Engine {
+        Engine {
+            credentials: Credentials::OpenAi(openai(base_url)),
+            choice: Choice::new(Provider::OpenAi, "gpt-image-2.5-sunburst"),
+        }
+    }
+
+    fn gemini_engine(base_url: String) -> Engine {
+        let gemini = Gemini {
+            api_key: "g-test".into(),
+            base_url,
+            image_model: "gemini-nano-banana-3".into(),
+        };
+        Engine {
+            credentials: Credentials::Gemini(gemini),
+            choice: Choice {
+                provider: Provider::Gemini,
+                model: "gemini-3-pro-image".into(),
+                quality: "2K".into(),
+            },
+        }
+    }
+
     /// Answers one request with `status` and `body`; returns the base URL and the request.
     fn serve(status: &'static str, body: String) -> (String, thread::JoinHandle<String>) {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -912,7 +935,7 @@ mod tests {
             ("200 OK", png_answer(&answer))
         });
         let maps = vec![Slot::Normal, Slot::Roughness, Slot::Metallic];
-        let job = Job::material(openai(url), albedo.clone(), maps);
+        let job = Job::material(engine(url), albedo.clone(), maps);
         let start = std::time::Instant::now();
         let outcomes = loop {
             if let Some(o) = job.finished() {
@@ -998,7 +1021,7 @@ mod tests {
         let png = [PNG_MAGIC, b"rest"].concat();
         let b64 = base64::engine::general_purpose::STANDARD.encode(&png);
         let (url, server) = serve("200 OK", format!(r#"{{"data":[{{"b64_json":"{b64}"}}]}}"#));
-        let bytes = generate_texture(&openai(url), "a rock").unwrap();
+        let bytes = engine(url).generate("a rock", None, 1, 1).unwrap();
         assert_eq!(bytes, png);
         let request = server.join().unwrap();
         assert!(
@@ -1017,10 +1040,73 @@ mod tests {
                 "prompt": "a rock",
                 "n": 1,
                 "size": "1024x1024",
+                "quality": "auto",
                 "background": "opaque",
                 "output_format": "png",
             })
         );
+    }
+
+    #[test]
+    fn generates_with_gemini() {
+        let png = crate::imagefile::encode_png(&ColorImage {
+            width: 2,
+            height: 1,
+            pixels: [1, 2, 3, 255].repeat(2),
+        })
+        .unwrap();
+        let b64 = base64::engine::general_purpose::STANDARD.encode(&png);
+        let reply = format!(
+            r#"{{"id":"i1","status":"completed","steps":[{{"type":"thought"}},{{"type":"model_output","content":[{{"type":"text","text":"Here"}},{{"type":"image","mime_type":"image/png","data":"{b64}"}}]}}]}}"#
+        );
+        let (url, server) = serve("200 OK", reply);
+        let bytes = gemini_engine(url)
+            .generate("a map", Some(b"input"), 1600, 900)
+            .unwrap();
+        assert_eq!(bytes, png);
+        let request = server.join().unwrap();
+        assert!(request.starts_with("POST /v1/interactions "), "{request}");
+        let lower = request.to_ascii_lowercase();
+        assert!(lower.contains("x-goog-api-key: g-test"), "{request}");
+        assert!(lower.contains("api-revision: 2026-05-20"), "{request}");
+        let body: Value = serde_json::from_str(request.split("\r\n\r\n").last().unwrap()).unwrap();
+        let input = base64::engine::general_purpose::STANDARD.encode(b"input");
+        assert_eq!(
+            body,
+            json!({
+                "model": "gemini-3-pro-image",
+                "input": [
+                    {"type": "image", "mime_type": "image/png", "data": input},
+                    {"type": "text", "text": "a map"},
+                ],
+                "response_format": {
+                    "type": "image",
+                    "mime_type": "image/png",
+                    "background": "opaque",
+                    "aspect_ratio": "16:9",
+                    "image_size": "2K",
+                },
+            })
+        );
+        let (url, server) = serve(
+            "200 OK",
+            r#"{"steps":[{"type":"model_output","content":[{"type":"text","text":"I can't"}]}]}"#
+                .into(),
+        );
+        let err = gemini_engine(url).generate("x", None, 1, 1).unwrap_err();
+        assert_eq!(err, "Gemini answered without an image: I can't");
+        server.join().unwrap();
+        let (url, server) = serve(
+            "400 Bad Request",
+            r#"{"error":{"code":400,"message":"API key not valid","status":"INVALID_ARGUMENT"}}"#
+                .into(),
+        );
+        let err = gemini_engine(url).generate("x", None, 1, 1).unwrap_err();
+        assert_eq!(err, "API key not valid");
+        server.join().unwrap();
+        assert_eq!(aspect_ratio(1000, 1000), "1:1");
+        assert_eq!(aspect_ratio(900, 1600), "9:16");
+        assert_eq!(aspect_ratio(3000, 1000), "21:9");
     }
 
     #[test]
@@ -1029,11 +1115,11 @@ mod tests {
             "401 Unauthorized",
             r#"{"error":{"message":"Incorrect API key provided"}}"#.into(),
         );
-        let err = generate_texture(&openai(url), "a rock").unwrap_err();
+        let err = engine(url).generate("a rock", None, 1, 1).unwrap_err();
         assert_eq!(err, "Incorrect API key provided");
         server.join().unwrap();
         let (url, server) = serve("500 Internal Server Error", "oops".into());
-        let err = generate_texture(&openai(url), "a rock").unwrap_err();
+        let err = engine(url).generate("a rock", None, 1, 1).unwrap_err();
         assert!(err.contains("500"), "{err}");
         server.join().unwrap();
     }
@@ -1041,12 +1127,12 @@ mod tests {
     #[test]
     fn rejects_bodies_without_a_png() {
         let (url, server) = serve("200 OK", r#"{"data":[]}"#.into());
-        assert!(generate_texture(&openai(url), "x").is_err());
+        assert!(engine(url).generate("x", None, 1, 1).is_err());
         server.join().unwrap();
         let b64 = base64::engine::general_purpose::STANDARD.encode(b"GIF89a");
         let (url, server) = serve("200 OK", format!(r#"{{"data":[{{"b64_json":"{b64}"}}]}}"#));
-        let err = generate_texture(&openai(url), "x").unwrap_err();
-        assert!(err.contains("not a PNG"), "{err}");
+        let err = engine(url).generate("x", None, 1, 1).unwrap_err();
+        assert!(err.contains("not an image assetc reads"), "{err}");
         server.join().unwrap();
     }
 
