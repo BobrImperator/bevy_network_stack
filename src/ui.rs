@@ -11616,6 +11616,16 @@ fn orientation_gizmo(ui: &Ui, rect: Rect, orbit: &mut Orbit) -> GizmoInput {
     }
 }
 
+/// The Motion group of material previews; see docs/features/materials.md#3d-preview.
+fn motion_tools(preview: &Preview3d) -> Vec<Tool> {
+    vec![Tool {
+        glyph: Glyph::Icon(Icon::Rotate3d),
+        name: "Rotate".into(),
+        on: !preview.material_still,
+        enabled: true,
+    }]
+}
+
 fn shape_tools(current: Shape) -> Vec<Tool> {
     Shape::ALL
         .iter()

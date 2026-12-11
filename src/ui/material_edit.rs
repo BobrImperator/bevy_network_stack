@@ -7,8 +7,9 @@ use std::path::{Path, PathBuf};
 use bevy_egui::egui::{self, Align2, FontId, Frame, Margin, Rect, RichText, Sense, Ui, vec2};
 
 use super::{
-    Fold, Inspected, icon_button, placeholder, prop_row_colored, prop_section, property_style,
-    set_color, shape_tools, slider_box, toggle_vision, toolbar, view_3d, vision_tools,
+    Fold, Inspected, icon_button, motion_tools, placeholder, prop_row_colored, prop_section,
+    property_style, set_color, shape_tools, slider_box, toggle_vision, toolbar, view_3d,
+    vision_tools,
 };
 use crate::build;
 use crate::color_picker::{self, Picker};
@@ -823,9 +824,11 @@ pub fn canvas_material(
     view_3d(ui, rect, preview);
 
     let shapes = shape_tools(preview.material_shape());
+    let motion = motion_tools(preview);
     let seen = vision_tools(*vision);
-    match toolbar(ui, rect, &[&shapes, &seen]) {
+    match toolbar(ui, rect, &[&shapes, &motion, &seen]) {
         Some((0, button)) => preview.material_shape = Some(Shape::ALL[button]),
+        Some((1, _)) => preview.material_still = !preview.material_still,
         Some((_, button)) => toggle_vision(vision, button),
         None => {}
     }

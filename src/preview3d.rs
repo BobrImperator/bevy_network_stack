@@ -319,6 +319,9 @@ pub struct Preview3d {
     pub custom_error: Option<String>,
     /// The shape materials are shown on; `None` is a sphere.
     pub material_shape: Option<Shape>,
+    /// Material previews hold the shape still (Rotate off); see
+    /// docs/features/materials.md#3d-preview.
+    pub material_still: bool,
     /// Where the shown model's locators hang, once it is fitted; written by [`report_frames`].
     pub frames: Option<ModelFrames>,
     /// A ray (origin, unit direction) to cast against the shown model, taken by
@@ -1120,7 +1123,10 @@ fn sync(
     // Compiled meshes are 3D files: they do not auto-rotate.
     if compiled.is_some() {
         transform.rotation = Quat::IDENTITY;
-    } else if active && !preview.dragging {
+    } else if active
+        && !preview.dragging
+        && !(preview.material_still && (preview.material.is_some() || preview.custom.is_some()))
+    {
         transform.rotate_y(SPIN * time.delta_secs());
     }
 }
