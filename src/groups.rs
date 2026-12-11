@@ -19,8 +19,9 @@ fn keyword(word: &str) -> Option<Option<Slot>> {
         "ao" | "occlusion" | "occ" | "ambient" => Slot::Occlusion,
         "emissive" | "emission" | "emit" | "glow" | "e" => Slot::Emissive,
         "height" | "displacement" | "disp" | "bump" | "h" => Slot::Height,
-        "arm" | "orm" | "rma" | "mra" | "gloss" | "glossiness" | "spec" | "specular"
-        | "opacity" | "alpha" | "mask" | "cavity" | "preview" | "thumb" => return Some(None),
+        "opacity" | "alpha" | "transparency" | "cutout" | "a" => Slot::Opacity,
+        "arm" | "orm" | "rma" | "mra" | "gloss" | "glossiness" | "spec" | "specular" | "mask"
+        | "cavity" | "preview" | "thumb" => return Some(None),
         _ => return None,
     }))
 }

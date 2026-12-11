@@ -173,7 +173,29 @@ fn textures(
         }
     };
     let fit = |image: Image| crate::inspect::fit_within(image, MAX_SIDE);
-    let base_color = load(Slot::BaseColor).map(fit);
+    // The opacity file's red as alpha, on white without a base color; see
+    // docs/features/materials.md#opacity.
+    let mut opacity_size = false;
+    let base_color = match (load(Slot::BaseColor), load(Slot::Opacity)) {
+        (Some(mut base), Some(opacity)) if base.dimensions() == opacity.dimensions() => {
+            for (out, src) in base.texels_mut().iter_mut().zip(opacity.texels()) {
+                out[3] = src[0];
+            }
+            Some(base)
+        }
+        (Some(base), Some(_)) => {
+            opacity_size = true;
+            Some(base)
+        }
+        (None, Some(mut opacity)) => {
+            for pixel in opacity.texels_mut().iter_mut() {
+                *pixel = [255, 255, 255, pixel[0]];
+            }
+            Some(opacity)
+        }
+        (base, None) => base,
+    }
+    .map(fit);
     let normal = load(Slot::Normal).map(|mut image| {
         if source.normal_y == Some(NormalY::Dx) {
             for pixel in image.texels_mut().iter_mut() {
@@ -214,6 +236,9 @@ fn textures(
         }
         None => None,
     };
+    if opacity_size {
+        problems.push("opacity: opacity map differs in size from the base color".into());
+    }
     MaterialTextures {
         base_color,
         normal,

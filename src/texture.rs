@@ -70,6 +70,47 @@ pub fn mip_chain(base: Image, color: ColorSpace) -> Vec<Image> {
     }
 }
 
+/// Scales the alpha of every level after the first (but those `fixed`, from files) so the share
+/// of texels passing `cutoff` stays level 0's; false when the texture is left as it is. See
+/// docs/features/textures.md#alpha-coverage.
+pub fn keep_coverage(levels: &mut [Image], fixed: &[bool], cutoff: f32) -> bool {
+    let Some((first, rest)) = levels.split_first_mut() else {
+        return false;
+    };
+    if cutoff <= 0.0 || first.texels().iter().all(|t| t[3] == 255) {
+        return false;
+    }
+    let t = (cutoff * 255.0).ceil().min(255.0) as u32;
+    let total = first.texels().len();
+    let passing = first
+        .texels()
+        .iter()
+        .filter(|p| u32::from(p[3]) >= t)
+        .count();
+    let coverage = passing as f64 / total as f64;
+    for (n, level) in rest.iter_mut().enumerate() {
+        if fixed.get(n + 1).copied().unwrap_or(false) {
+            continue;
+        }
+        let mut alphas: Vec<u8> = level.texels().iter().map(|p| p[3]).collect();
+        let k = (coverage * alphas.len() as f64).round() as usize;
+        if k == 0 {
+            continue;
+        }
+        alphas.sort_unstable_by(|a, b| b.cmp(a));
+        let a = u32::from(alphas[k - 1]);
+        if a == 0 {
+            continue;
+        }
+        for texel in level.texels_mut() {
+            // Rounded half up, in integers: round(alpha × t / a).
+            let scaled = (2 * u32::from(texel[3]) * t + a) / (2 * a);
+            texel[3] = scaled.min(255) as u8;
+        }
+    }
+    true
+}
+
 /// The next smaller level of `src`, box filtered; see docs/features/textures.md#mipmaps.
 pub fn downsample(src: &Image, color: ColorSpace) -> Image {
     let (sw, sh) = (src.width as usize, src.height as usize);
@@ -112,6 +153,34 @@ pub fn downsample(src: &Image, color: ColorSpace) -> Image {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn mipmaps_keep_alpha_coverage() {
+        // A quarter of level 0 passes 0.5: one texel of each 2 × 2 block.
+        let base = Image::from_fn(4, 4, |x, y| {
+            let a = if x % 2 == 0 && y % 2 == 0 { 255 } else { 40 };
+            [0, 0, 0, a]
+        });
+        let mut levels = mip_chain(base, ColorSpace::Linear);
+        // Box filtered, (255 + 3 × 40) / 4 = 94: nothing would pass.
+        assert!(levels[1].texels().iter().all(|t| t[3] == 94));
+        assert!(keep_coverage(&mut levels, &[], 0.5));
+        // round(4 × 0.25) = 1 texel kept: the largest, 94, becomes t = 128 (ties pass too).
+        assert!(levels[1].texels().iter().all(|t| t[3] == 128));
+        assert_eq!(levels[0].texels()[0][3], 255);
+
+        // A level from a file is kept; nothing to keep without alpha or cutoff.
+        let mut fixed = mip_chain(
+            Image::from_fn(4, 4, |_, _| [0, 0, 0, 94]),
+            ColorSpace::Linear,
+        );
+        assert!(keep_coverage(&mut fixed, &[false, true], 0.5));
+        assert_eq!(fixed[1].texels()[0][3], 94);
+        let mut opaque = mip_chain(Image::filled(4, 4, [0, 0, 0, 255]), ColorSpace::Linear);
+        assert!(!keep_coverage(&mut opaque, &[], 0.5));
+        let mut any = mip_chain(Image::filled(4, 4, [0, 0, 0, 94]), ColorSpace::Linear);
+        assert!(!keep_coverage(&mut any, &[], 0.0));
+    }
 
     fn settings(linear: &[&str], no_mipmaps: &[&str]) -> Settings {
         Settings::new(&config::Textures {

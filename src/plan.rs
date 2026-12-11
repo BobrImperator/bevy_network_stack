@@ -65,6 +65,12 @@ pub enum Job {
         flip_green: bool,
         /// Its `.amipmap`'s chain, used instead of `mipmaps`; see docs/features/mipmaps.md.
         custom: Option<crate::mipmap::Chain>,
+        /// The opacity file whose red is packed into alpha; the source itself means white RGB.
+        /// See docs/features/materials.md#opacity.
+        alpha: Option<String>,
+        /// A mask material's cutoff, kept by the mipmaps; see
+        /// docs/features/textures.md#alpha-coverage.
+        coverage: Option<f32>,
     },
     /// Sources (relative to `input`) of the R (occlusion), G (roughness), B (metallic) channels.
     Orm { sources: [Option<String>; 3] },
@@ -144,6 +150,11 @@ impl Asset {
     /// The source(s) shown in build output and errors.
     pub fn source(&self) -> String {
         match &self.job {
+            Job::Texture {
+                source,
+                alpha: Some(alpha),
+                ..
+            } if alpha != source => format!("{source}, {alpha}"),
             Job::Texture { source, .. } => source.clone(),
             Job::Orm { sources } => sources
                 .iter()
@@ -284,12 +295,15 @@ fn data_kind(file: &Path) -> Option<Kind> {
 }
 
 /// How a texture source is compiled when a material slot uses it.
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, PartialEq)]
 struct Claim {
     color: ColorSpace,
     flip_green: bool,
     /// `false` only for a custom material's texture with `mipmaps = false`.
     mipmaps: bool,
+    /// See [`Job::Texture`].
+    alpha: Option<String>,
+    coverage: Option<f32>,
 }
 
 pub fn plan(input: &Path, config: &config::Config) -> Result<Plan, Error> {
@@ -673,6 +687,8 @@ pub fn plan(input: &Path, config: &config::Config) -> Result<Plan, Error> {
                         },
                         flip_green,
                         mipmaps: t.mipmaps(),
+                        alpha: None,
+                        coverage: None,
                     };
                     match claims.get(r) {
                         Some(existing) if *existing != claim => {
@@ -814,19 +830,46 @@ pub fn plan(input: &Path, config: &config::Config) -> Result<Plan, Error> {
             }
         }
 
+        // Packed into the base color's alpha; see docs/features/materials.md#opacity.
+        let opacity = slots.get(&Slot::Opacity).cloned();
+        let base = slots.get(&Slot::BaseColor).cloned();
+        let shown = source.material(
+            &slots.keys().copied().collect::<Vec<_>>(),
+            TextureIds::default(),
+        );
+        let coverage =
+            (shown.alpha_mode == material::AlphaMode::Mask).then_some(shown.alpha_cutoff);
+        if let (Some(_), Some(base)) = (&opacity, &base)
+            && chains.contains_key(base)
+        {
+            let message = format!(
+                "{} has custom mipmaps, which an opacity map cannot be packed into",
+                split_dir(base).1
+            );
+            fail(&mut plan, message);
+            ok = false;
+        }
         for (&slot, rel) in &slots {
             plan.uses.entry(rel.clone()).or_default().push(Use {
                 material: asset_path.clone(),
                 slot,
             });
-            if slot.orm_channel().is_some() {
+            if slot.orm_channel().is_some() || (slot == Slot::Opacity && base.is_some()) {
                 orm_inputs.insert(rel.clone());
                 continue;
             }
+            // The base color texture: the base color file, else the opacity file.
+            let is_base = slot == Slot::BaseColor || slot == Slot::Opacity;
             let claim = Claim {
-                color: slot.color_space(),
+                color: if is_base {
+                    Slot::BaseColor.color_space()
+                } else {
+                    slot.color_space()
+                },
                 flip_green: slot == Slot::Normal && source.normal_y == Some(NormalY::Dx),
                 mipmaps: true,
+                alpha: opacity.clone().filter(|_| is_base),
+                coverage: coverage.filter(|_| is_base),
             };
             match claims.get(rel) {
                 Some(existing) if *existing != claim => {
@@ -921,6 +964,8 @@ pub fn plan(input: &Path, config: &config::Config) -> Result<Plan, Error> {
                     && !is_gradient(Path::new(rel))
                     && !crate::palette::is_palette(Path::new(rel)),
                 flip_green,
+                alpha: claims.get(rel).and_then(|c| c.alpha.clone()),
+                coverage: claims.get(rel).and_then(|c| c.coverage),
                 custom: chains.remove(rel),
             },
         });
@@ -949,7 +994,10 @@ pub fn plan(input: &Path, config: &config::Config) -> Result<Plan, Error> {
             });
         }
         let ids = TextureIds {
-            base_color: texture_id(Slot::BaseColor),
+            base_color: match texture_id(Slot::BaseColor) {
+                0 => texture_id(Slot::Opacity),
+                id => id,
+            },
             normal: texture_id(Slot::Normal),
             orm,
             emissive: texture_id(Slot::Emissive),

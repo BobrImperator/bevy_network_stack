@@ -380,12 +380,24 @@ pub fn levels(
 }
 
 /// The levels to write for `base` and how many of them come from files; any problem fails.
+#[cfg(test)]
 pub fn build(
     base: Image,
     color: ColorSpace,
     chain: &Chain,
     load: impl FnMut(&str) -> Result<Image, String>,
 ) -> Result<(Vec<Image>, usize), String> {
+    let (levels, from_file) = build_marked(base, color, chain, load)?;
+    Ok((levels, from_file.iter().filter(|f| **f).count()))
+}
+
+/// Like [`build`], with whether each level comes from a file.
+pub fn build_marked(
+    base: Image,
+    color: ColorSpace,
+    chain: &Chain,
+    load: impl FnMut(&str) -> Result<Image, String>,
+) -> Result<(Vec<Image>, Vec<bool>), String> {
     let (levels, problem) = levels(base, color, chain, load);
     if let Some(problem) = problem {
         return Err(problem);
@@ -393,8 +405,8 @@ pub fn build(
     if let Some(problem) = levels.iter().find_map(|l| l.problem.clone()) {
         return Err(problem);
     }
-    let custom = levels.iter().filter(|l| l.file.is_some()).count();
-    Ok((levels.into_iter().map(|l| l.image).collect(), custom))
+    let from_file = levels.iter().map(|l| l.file.is_some()).collect();
+    Ok((levels.into_iter().map(|l| l.image).collect(), from_file))
 }
 
 /// Writes `levels`, level numbers and their images, as files by name of `texture`

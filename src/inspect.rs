@@ -467,6 +467,11 @@ fn source_texture(
                 let orm_path = format!("{}.orm", u.material.strip_suffix(".amat.bin")?);
                 Some((plan.by_asset_path(&orm_path)?, channel))
             });
+            // The base color texture it is the alpha of; see docs/features/materials.md#opacity.
+            let alpha_of = plan.assets.iter().find(|a| {
+                matches!(&a.job, Job::Texture { source, alpha: Some(alpha), .. }
+                    if alpha == rel && source != rel)
+            });
             // What its `.amipmap` fails with; see docs/features/mipmaps.md#build.
             let amipmap = format!("{rel}{}", crate::mipmap::SUFFIX);
             let failure = plan.failures.iter().find(|f| f.source == amipmap);
@@ -506,6 +511,10 @@ fn source_texture(
                     out.rows.push(("Warning", warning));
                 }
                 output = Some((asset.output.clone(), ""));
+            } else if let Some(base) = alpha_of {
+                out.rows
+                    .push(("Color", color_name(ColorSpace::Linear).into()));
+                output = Some((base.output.clone(), " (alpha)"));
             } else if let Some((orm, channel)) = orm_use {
                 out.rows
                     .push(("Color", color_name(ColorSpace::Linear).into()));

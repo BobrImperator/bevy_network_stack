@@ -372,6 +372,8 @@ pub fn run_cached(
                 mipmaps,
                 flip_green,
                 custom,
+                alpha,
+                coverage,
             } => compile_texture(
                 (input, source),
                 &dest,
@@ -379,15 +381,20 @@ pub fn run_cached(
                 *mipmaps,
                 *flip_green,
                 custom.as_ref(),
+                (alpha.as_deref(), *coverage),
                 warnings,
             )
-            .map(|(levels, custom)| {
-                let detail = levels_detail(format.for_usage(*usage), *color, levels);
-                match custom {
-                    0 => detail,
-                    // See docs/features/mipmaps.md#build.
-                    n => format!("{detail}, {n} custom"),
+            .map(|(levels, custom, covered)| {
+                let mut detail = levels_detail(format.for_usage(*usage), *color, levels);
+                // See docs/features/mipmaps.md#build.
+                if custom > 0 {
+                    detail += &format!(", {custom} custom");
                 }
+                // See docs/features/textures.md#alpha-coverage.
+                if covered {
+                    detail += ", alpha coverage";
+                }
+                detail
             }),
             Job::Orm { sources } => compile_orm(input, sources, &dest, format)
                 .map(|levels| levels_detail(format, ColorSpace::Linear, levels)),
@@ -578,8 +585,15 @@ fn stamp(input: &Path, job: &Job, schemas: &mut Option<Vec<PathBuf>>) -> (u64, u
     let mut reads: Vec<PathBuf> = match job {
         // With its custom mip chain's files, and the modifiers of every image; see
         // docs/features/mipmaps.md#build.
-        Job::Texture { source, custom, .. } => {
+        Job::Texture {
+            source,
+            custom,
+            alpha,
+            ..
+        } => {
             let mut reads = vec![input.join(source)];
+            // See docs/features/materials.md#opacity.
+            reads.extend(alpha.iter().map(|a| input.join(a)));
             if let Some(chain) = custom {
                 reads.push(crate::mipmap::path_for(&input.join(source)));
                 reads.extend(chain.files.values().map(|file| input.join(&file.path)));
@@ -1204,32 +1218,71 @@ fn compile_texture(
     mipmaps: bool,
     flip_green: bool,
     custom: Option<&crate::mipmap::Chain>,
+    (alpha, coverage): (Option<&str>, Option<f32>),
     warnings: &mut Vec<String>,
-) -> Result<(usize, usize), String> {
+) -> Result<(usize, usize, bool), String> {
+    // An opacity file alone is white with its red as alpha; see
+    // docs/features/materials.md#opacity.
+    let only_alpha = alpha == Some(source);
     let load = |rel: &str| -> Result<Image, String> {
         let mut image = decode(&input.join(rel))?;
-        if flip_green {
-            for pixel in image.texels_mut().iter_mut() {
+        for pixel in image.texels_mut().iter_mut() {
+            if flip_green {
                 pixel[1] = 255 - pixel[1];
+            }
+            if only_alpha {
+                *pixel = [255, 255, 255, pixel[0]];
             }
         }
         Ok(image)
     };
-    let image = load(source)?;
+    let mut image = load(source)?;
+    if let Some(alpha) = alpha.filter(|_| !only_alpha) {
+        let opacity = decode(&input.join(alpha)).map_err(|e| format!("{alpha}: {e}"))?;
+        let name = |rel: &str| split_dir_name(rel).to_owned();
+        if opacity.dimensions() != image.dimensions() {
+            let ((w, h), (ow, oh)) = (image.dimensions(), opacity.dimensions());
+            return Err(format!(
+                "opacity map differs in size: {} is {w} × {h}, {} is {ow} × {oh}",
+                name(source),
+                name(alpha)
+            ));
+        }
+        if image.texels().iter().any(|t| t[3] < 255) {
+            warnings.push(format!(
+                "{} has its own alpha, replaced by {}",
+                name(source),
+                name(alpha)
+            ));
+        }
+        for (out, src) in image.texels_mut().iter_mut().zip(opacity.texels()) {
+            out[3] = src[0];
+        }
+    }
     // See docs/features/textures.md#block-size.
-    let (format, _, usage) = color;
+    let (format, space, usage) = color;
     let (width, height) = image.dimensions();
     warnings.extend(format.for_usage(usage).block_warning(width, height));
-    let Some(chain) = custom else {
-        return write_texture(image, dest, color, mipmaps).map(|levels| (levels, 0));
+    let (mut levels, from_file) = match custom {
+        Some(chain) => crate::mipmap::build_marked(image, space, chain, load)?,
+        None if mipmaps => (texture::mip_chain(image, space), Vec::new()),
+        None => (vec![image], Vec::new()),
     };
-    let (format, space, usage) = color;
-    let (levels, custom) = crate::mipmap::build(image, space, chain, load)?;
+    // See docs/features/textures.md#alpha-coverage.
+    let covered = coverage.is_some_and(|cutoff| {
+        levels.len() > 1 && texture::keep_coverage(&mut levels, &from_file, cutoff)
+    });
     write(
         dest,
         &crate::atex::encode_rgba8(format, space, usage, &levels)?,
     )?;
-    Ok((levels.len(), custom))
+    let custom = from_file.iter().filter(|f| **f).count();
+    Ok((levels.len(), custom, covered))
+}
+
+/// The file name of an input-relative path.
+fn split_dir_name(rel: &str) -> &str {
+    crate::plan::split_dir(rel).1
 }
 
 /// Packs the red channels of occlusion, roughness, metallic into R, G, B;
@@ -1974,6 +2027,115 @@ mod tests {
         assert_eq!(outcome.summary(), "Built 1 texture (0 skipped)");
         let again = run(&input, &output, &rgba()).unwrap();
         assert_eq!(again.up_to_date, 1);
+    }
+
+    /// A gray `w × h` PNG whose red is `value(x, y)`.
+    fn gray(path: &Path, w: u32, h: u32, value: impl Fn(u32, u32) -> u8) {
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let image = Image::from_fn(w, h, |x, y| {
+            let v = value(x, y);
+            [v, v, v, 255]
+        });
+        crate::imagefile::tests::png(path, &image);
+    }
+
+    #[test]
+    fn opacity_maps_are_packed_into_the_base_color() {
+        let dir = tempfile::tempdir().unwrap();
+        let (input, output) = (dir.path().join("assets"), dir.path().join("build"));
+        png(&input.join("leaves.png"), 4, 4);
+        gray(&input.join("leaves.a.png"), 4, 4, |x, _| {
+            if x < 2 { 255 } else { 0 }
+        });
+        let outcome = run(&input, &output, &rgba()).unwrap();
+        assert!(outcome.failures.is_empty(), "{:?}", outcome.failures);
+        let built: Vec<_> = outcome
+            .built
+            .iter()
+            .map(|b| (b.source.as_str(), b.output.as_str()))
+            .collect();
+        assert_eq!(
+            built,
+            [
+                ("leaves.png, leaves.a.png", "leaves.atex.bin"),
+                ("leaves.*", "leaves.amat.bin")
+            ]
+        );
+        assert!(outcome.built[0].detail.ends_with(", alpha coverage"));
+        let data = level_data(&output.join("leaves.atex.bin"), 0);
+        // RGB of the base color, alpha from the opacity map's red.
+        assert_eq!(&data[..4], [0, 0, 7, 255]);
+        assert_eq!(&data[8..12], [2, 0, 7, 0]);
+        let m = material::decode(&fs::read(output.join("leaves.amat.bin")).unwrap()).unwrap();
+        assert_eq!(m.alpha_mode, material::AlphaMode::Mask);
+        assert_eq!(m.textures.base_color, crate::hash::fnv1a64(b"leaves"));
+        // The material's alpha settings and opacity file are part of the base color's job.
+        fs::write(input.join("leaves.amat"), "alpha_mode = \"blend\"\n").unwrap();
+        let blend = run(&input, &output, &rgba()).unwrap();
+        assert!(!blend.built[0].detail.contains("alpha coverage"));
+    }
+
+    #[test]
+    fn an_opacity_map_alone_is_white() {
+        let dir = tempfile::tempdir().unwrap();
+        let (input, output) = (dir.path().join("assets"), dir.path().join("build"));
+        gray(&input.join("fence.a.png"), 4, 4, |x, y| {
+            ((x + y) * 30) as u8
+        });
+        let outcome = run(&input, &output, &rgba()).unwrap();
+        assert!(outcome.failures.is_empty(), "{:?}", outcome.failures);
+        assert_eq!(outcome.built[0].source, "fence.a.png");
+        let data = level_data(&output.join("fence.a.atex.bin"), 0);
+        assert_eq!(&data[4..8], [255, 255, 255, 30]);
+        let m = material::decode(&fs::read(output.join("fence.amat.bin")).unwrap()).unwrap();
+        assert_eq!(m.textures.base_color, crate::hash::fnv1a64(b"fence.a"));
+    }
+
+    #[test]
+    fn opacity_maps_must_match_and_replace_alpha() {
+        let dir = tempfile::tempdir().unwrap();
+        let (input, output) = (dir.path().join("assets"), dir.path().join("build"));
+        png(&input.join("a.png"), 4, 4);
+        gray(&input.join("a.a.png"), 8, 8, |_, _| 255);
+        let outcome = run(&input, &output, &rgba()).unwrap();
+        assert_eq!(outcome.failures.len(), 1);
+        assert_eq!(
+            outcome.failures[0].message,
+            "opacity map differs in size: a.png is 4 × 4, a.a.png is 8 × 8"
+        );
+
+        let translucent = Image::from_fn(4, 4, |_, _| [9, 9, 9, 100]);
+        crate::imagefile::tests::png(&input.join("a.png"), &translucent);
+        gray(&input.join("a.a.png"), 4, 4, |_, _| 255);
+        let outcome = run(&input, &output, &rgba()).unwrap();
+        assert!(outcome.failures.is_empty(), "{:?}", outcome.failures);
+        assert_eq!(outcome.warnings.len(), 1);
+        assert_eq!(
+            outcome.warnings[0].message,
+            "a.png has its own alpha, replaced by a.a.png"
+        );
+        // Fully opaque now: nothing to keep.
+        assert!(!outcome.built[0].detail.contains("alpha coverage"));
+    }
+
+    #[test]
+    fn opacity_maps_take_no_custom_mipmaps() {
+        let dir = tempfile::tempdir().unwrap();
+        let (input, output) = (dir.path().join("assets"), dir.path().join("build"));
+        png(&input.join("a.png"), 4, 4);
+        gray(&input.join("a.a.png"), 4, 4, |_, _| 255);
+        fs::write(input.join("a.png.amipmap"), "levels = 2\n").unwrap();
+        let outcome = run(&input, &output, &rgba()).unwrap();
+        let messages: Vec<_> = outcome
+            .failures
+            .iter()
+            .map(|f| f.message.as_str())
+            .collect();
+        assert!(
+            messages
+                .contains(&"a.png has custom mipmaps, which an opacity map cannot be packed into"),
+            "{messages:?}"
+        );
     }
 
     #[test]

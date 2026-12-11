@@ -34,10 +34,12 @@ pub enum Slot {
     Occlusion,
     Emissive,
     Height,
+    /// Packed into the base color's alpha; see docs/features/materials.md#opacity.
+    Opacity,
 }
 
 impl Slot {
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 8] = [
         Self::BaseColor,
         Self::Normal,
         Self::Roughness,
@@ -45,6 +47,7 @@ impl Slot {
         Self::Occlusion,
         Self::Emissive,
         Self::Height,
+        Self::Opacity,
     ];
 
     /// Key in `[textures]` and the name shown to users.
@@ -57,6 +60,7 @@ impl Slot {
             Self::Occlusion => "occlusion",
             Self::Emissive => "emissive",
             Self::Height => "height",
+            Self::Opacity => "opacity",
         }
     }
 
@@ -70,6 +74,7 @@ impl Slot {
             Self::Occlusion => Some("ao"),
             Self::Emissive => Some("e"),
             Self::Height => Some("h"),
+            Self::Opacity => Some("a"),
         }
     }
 
@@ -83,6 +88,7 @@ impl Slot {
             Self::Occlusion => "Occlusion",
             Self::Emissive => "Emissive",
             Self::Height => "Height",
+            Self::Opacity => "Opacity",
         }
     }
 
@@ -197,6 +203,7 @@ pub struct SourceTextures {
     occlusion: Option<String>,
     emissive: Option<String>,
     height: Option<String>,
+    opacity: Option<String>,
 }
 
 impl SourceTextures {
@@ -209,6 +216,7 @@ impl SourceTextures {
             Slot::Occlusion => &self.occlusion,
             Slot::Emissive => &self.emissive,
             Slot::Height => &self.height,
+            Slot::Opacity => &self.opacity,
         }
         .as_deref()
     }
@@ -222,6 +230,7 @@ impl SourceTextures {
             Slot::Occlusion => &mut self.occlusion,
             Slot::Emissive => &mut self.emissive,
             Slot::Height => &mut self.height,
+            Slot::Opacity => &mut self.opacity,
         } = path;
     }
 }
@@ -292,7 +301,11 @@ impl Source {
             height_scale: self.height_scale.unwrap_or(0.05),
             height_midlevel: self.height_midlevel.unwrap_or(0.5),
             alpha_cutoff: self.alpha_cutoff.unwrap_or(0.5),
-            alpha_mode: self.alpha_mode.unwrap_or_default(),
+            alpha_mode: self.alpha_mode.unwrap_or(if has(Slot::Opacity) {
+                AlphaMode::Mask
+            } else {
+                AlphaMode::Opaque
+            }),
             double_sided: self.double_sided.unwrap_or_default(),
             height_mode: self.height_mode.unwrap_or_default(),
             textures,
