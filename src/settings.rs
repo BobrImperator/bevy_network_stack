@@ -18,6 +18,10 @@ pub const OPENAI_KEY_VAR: &str = "OPENAI_API_KEY";
 pub const OPENAI_BASE_URL: &str = "https://api.openai.com/v1";
 pub const OPENAI_IMAGE_MODEL: &str = "gpt-image-2.5-sunburst";
 
+pub const GEMINI_KEY_VAR: &str = "GEMINI_API_KEY";
+pub const GEMINI_BASE_URL: &str = "https://generativelanguage.googleapis.com/v1beta";
+pub const GEMINI_IMAGE_MODEL: &str = "gemini-nano-banana-3";
+
 #[derive(Debug, Default, Clone, PartialEq, Eq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Settings {
@@ -28,6 +32,45 @@ pub struct Settings {
 #[serde(default, deny_unknown_fields)]
 pub struct Providers {
     pub openai: Option<OpenAiSettings>,
+    pub gemini: Option<GeminiSettings>,
+}
+
+/// `[providers.gemini]` as written.
+#[derive(Default, Clone, PartialEq, Eq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct GeminiSettings {
+    pub api_key: Option<String>,
+    pub base_url: Option<String>,
+    pub image_model: Option<String>,
+}
+
+impl fmt::Debug for GeminiSettings {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("GeminiSettings")
+            .field("api_key", &self.api_key.as_ref().map(|_| "***"))
+            .field("base_url", &self.base_url)
+            .field("image_model", &self.image_model)
+            .finish()
+    }
+}
+
+/// A configured Gemini provider: its key from the environment or the file.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Gemini {
+    pub api_key: String,
+    /// Without a trailing `/`.
+    pub base_url: String,
+    pub image_model: String,
+}
+
+impl fmt::Debug for Gemini {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Gemini")
+            .field("api_key", &"***")
+            .field("base_url", &self.base_url)
+            .field("image_model", &self.image_model)
+            .finish()
+    }
 }
 
 /// `[providers.openai]` as written.
@@ -137,16 +180,32 @@ pub fn load_from(path: &Path) -> Result<Settings, Error> {
 
 pub fn parse(text: &str) -> Result<Settings, String> {
     let settings: Settings = toml::from_str(text).map_err(|e| e.message().trim().to_owned())?;
-    if let Some(url) = settings
-        .providers
-        .openai
-        .as_ref()
-        .and_then(|o| nonempty(&o.base_url))
-        && !(url.starts_with("http://") || url.starts_with("https://"))
-    {
-        return Err(format!(
-            "providers.openai.base_url must start with http:// or https://, not {url:?}"
-        ));
+    let urls = [
+        (
+            "openai",
+            settings
+                .providers
+                .openai
+                .as_ref()
+                .and_then(|o| nonempty(&o.base_url)),
+        ),
+        (
+            "gemini",
+            settings
+                .providers
+                .gemini
+                .as_ref()
+                .and_then(|g| nonempty(&g.base_url)),
+        ),
+    ];
+    for (provider, url) in urls {
+        if let Some(url) = url
+            && !(url.starts_with("http://") || url.starts_with("https://"))
+        {
+            return Err(format!(
+                "providers.{provider}.base_url must start with http:// or https://, not {url:?}"
+            ));
+        }
     }
     Ok(settings)
 }
@@ -179,10 +238,33 @@ impl Settings {
                 .to_owned(),
         })
     }
+
+    /// Gemini with its key, or `None` when no key is set.
+    pub fn gemini(&self) -> Option<Gemini> {
+        self.gemini_with(env_var)
+    }
+
+    pub fn gemini_with(&self, env: impl Fn(&str) -> Option<String>) -> Option<Gemini> {
+        let file = self.providers.gemini.clone().unwrap_or_default();
+        let api_key = env(GEMINI_KEY_VAR)
+            .filter(|v| !v.is_empty())
+            .or_else(|| nonempty(&file.api_key).map(str::to_owned))?;
+        Some(Gemini {
+            api_key,
+            base_url: nonempty(&file.base_url)
+                .unwrap_or(GEMINI_BASE_URL)
+                .trim_end_matches('/')
+                .to_owned(),
+            image_model: nonempty(&file.image_model)
+                .unwrap_or(GEMINI_IMAGE_MODEL)
+                .to_owned(),
+        })
+    }
 }
 
-/// The `[providers.openai]` keys, in the order the dialog shows them.
-pub const OPENAI_KEYS: [&str; 5] = [
+/// The `[providers.openai]` keys.
+#[cfg(test)]
+const OPENAI_KEYS: [&str; 5] = [
     "api_key",
     "base_url",
     "organization",
@@ -203,9 +285,33 @@ impl OpenAiSettings {
     }
 }
 
-/// `text` (a settings file, maybe empty) with `[providers.openai]` set to `openai`: empty
-/// values remove their key, and an empty table goes. Comments and other keys are kept.
-pub fn with_openai(text: &str, openai: &OpenAiSettings) -> Result<String, String> {
+impl GeminiSettings {
+    pub fn get(&self, key: &str) -> Option<&str> {
+        match key {
+            "api_key" => self.api_key.as_deref(),
+            "base_url" => self.base_url.as_deref(),
+            "image_model" => self.image_model.as_deref(),
+            _ => None,
+        }
+    }
+}
+
+/// `text` (a settings file, maybe empty) with `[providers.openai]` set to `openai`; see
+/// `with_provider`.
+#[cfg(test)]
+fn with_openai(text: &str, openai: &OpenAiSettings) -> Result<String, String> {
+    let values: Vec<(&str, Option<&str>)> =
+        OPENAI_KEYS.iter().map(|&k| (k, openai.get(k))).collect();
+    with_provider(text, "openai", &values)
+}
+
+/// `text` (a settings file, maybe empty) with `[providers.<provider>]` set to `values`:
+/// empty values remove their key, and an empty table goes. Comments and other keys are kept.
+pub fn with_provider(
+    text: &str,
+    provider: &str,
+    values: &[(&str, Option<&str>)],
+) -> Result<String, String> {
     let mut doc: toml_edit::DocumentMut = text
         .parse()
         .map_err(|e: toml_edit::TomlError| e.message().trim().to_owned())?;
@@ -219,12 +325,12 @@ pub fn with_openai(text: &str, openai: &OpenAiSettings) -> Result<String, String
         .as_table_like_mut()
         .ok_or("providers must be a table")?;
     let table = providers
-        .entry("openai")
+        .entry(provider)
         .or_insert(toml_edit::table())
         .as_table_like_mut()
-        .ok_or("providers.openai must be a table")?;
-    for key in OPENAI_KEYS {
-        match openai.get(key).filter(|v| !v.is_empty()) {
+        .ok_or(format!("providers.{provider} must be a table"))?;
+    for &(key, value) in values {
+        match value.filter(|v| !v.is_empty()) {
             Some(value) => {
                 table.insert(key, toml_edit::value(value));
             }
@@ -236,7 +342,7 @@ pub fn with_openai(text: &str, openai: &OpenAiSettings) -> Result<String, String
     // Comments written above a removed table stay, at the end of the file.
     let mut kept = String::new();
     if table.is_empty()
-        && let Some(toml_edit::Item::Table(t)) = providers.remove("openai")
+        && let Some(toml_edit::Item::Table(t)) = providers.remove(provider)
     {
         kept += t.decor().prefix().and_then(|p| p.as_str()).unwrap_or("");
     }
@@ -411,6 +517,33 @@ mod tests {
             let mode = fs::metadata(&path).unwrap().permissions().mode();
             assert_eq!(mode & 0o777, 0o600);
         }
+    }
+
+    #[test]
+    fn reads_gemini() {
+        let settings = parse("[providers.gemini]\napi_key = \"g-file\"").unwrap();
+        let gemini = settings.gemini_with(env(&[])).unwrap();
+        assert_eq!(gemini.api_key, "g-file");
+        assert_eq!(gemini.base_url, GEMINI_BASE_URL);
+        assert_eq!(gemini.image_model, GEMINI_IMAGE_MODEL);
+        let env_key = settings
+            .gemini_with(env(&[(GEMINI_KEY_VAR, "g-env")]))
+            .unwrap();
+        assert_eq!(env_key.api_key, "g-env");
+        assert_eq!(Settings::default().gemini_with(env(&[])), None);
+        assert!(parse("[providers.gemini]\nbase_url = \"x\"").is_err());
+        let text =
+            with_provider("", "gemini", &[("api_key", Some("k")), ("base_url", None)]).unwrap();
+        assert_eq!(
+            parse(&text)
+                .unwrap()
+                .providers
+                .gemini
+                .unwrap()
+                .api_key
+                .as_deref(),
+            Some("k")
+        );
     }
 
     #[test]

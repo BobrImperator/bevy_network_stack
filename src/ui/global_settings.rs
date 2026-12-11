@@ -8,18 +8,43 @@ use bevy_egui::egui::{self, Align, Frame, Key, Layout, Modifiers, RichText, Stro
 use super::config_dialog::dialog_button;
 use super::make_material::fixed;
 use crate::icons::Icon;
-use crate::settings::{self, OPENAI_KEYS, OpenAiSettings};
+use crate::settings;
 use crate::theme::{BG_PANEL, CHANNEL_R, STROKE, TEXT, TEXT_WEAK};
 
 const WIDTH: f32 = 560.0;
+
+/// One provider's fields.
+struct Section {
+    title: &'static str,
+    note: Option<&'static str>,
+    /// Its table under `[providers]`.
+    table: &'static str,
+    env_var: &'static str,
+    /// Key, label and hint of each field; the first is the secret key.
+    fields: &'static [(&'static str, &'static str, &'static str)],
+    values: Vec<String>,
+    show_key: bool,
+}
+
+const OPENAI_FIELDS: [(&str, &str, &str); 5] = [
+    ("api_key", "API key", "sk-..."),
+    ("base_url", "Base URL", settings::OPENAI_BASE_URL),
+    ("organization", "Organization", "org-..."),
+    ("project", "Project", "proj_..."),
+    ("image_model", "Image model", settings::OPENAI_IMAGE_MODEL),
+];
+
+const GEMINI_FIELDS: [(&str, &str, &str); 3] = [
+    ("api_key", "API key", "..."),
+    ("base_url", "Base URL", settings::GEMINI_BASE_URL),
+    ("image_model", "Image model", settings::GEMINI_IMAGE_MODEL),
+];
 
 pub struct GlobalSettings {
     path: Option<PathBuf>,
     /// The file as read, or why it could not be.
     text: Result<String, String>,
-    /// The field of each of `OPENAI_KEYS`.
-    values: [String; 5],
-    show_key: bool,
+    sections: [Section; 2],
     /// The last save's failure.
     error: Option<String>,
 }
@@ -43,48 +68,62 @@ impl GlobalSettings {
                 Err(e) => Err(format!("{}: {e}", path.display())),
             },
         };
-        let openai = text
+        let read = text
             .as_ref()
             .ok()
             .and_then(|t| settings::parse(t).ok())
-            .and_then(|s| s.providers.openai)
             .unwrap_or_default();
-        let values = OPENAI_KEYS.map(|key| openai.get(key).unwrap_or("").to_owned());
+        let openai = read.providers.openai.unwrap_or_default();
+        let gemini = read.providers.gemini.unwrap_or_default();
+        let values = |fields: &[(&str, &str, &str)], get: &dyn Fn(&str) -> Option<String>| {
+            fields
+                .iter()
+                .map(|(key, _, _)| get(key).unwrap_or_default())
+                .collect()
+        };
+        let sections = [
+            Section {
+                title: "OpenAI",
+                note: Some("Any server with the OpenAI API: set its base URL."),
+                table: "openai",
+                env_var: settings::OPENAI_KEY_VAR,
+                fields: &OPENAI_FIELDS,
+                values: values(&OPENAI_FIELDS, &|k| openai.get(k).map(str::to_owned)),
+                show_key: false,
+            },
+            Section {
+                title: "Gemini (Nano Banana)",
+                note: None,
+                table: "gemini",
+                env_var: settings::GEMINI_KEY_VAR,
+                fields: &GEMINI_FIELDS,
+                values: values(&GEMINI_FIELDS, &|k| gemini.get(k).map(str::to_owned)),
+                show_key: false,
+            },
+        ];
         Self {
             path,
             text,
-            values,
-            show_key: false,
+            sections,
             error: None,
-        }
-    }
-
-    fn openai(&self) -> OpenAiSettings {
-        let value = |i: usize| Some(self.values[i].trim().to_owned()).filter(|v| !v.is_empty());
-        OpenAiSettings {
-            api_key: value(0),
-            base_url: value(1),
-            organization: value(2),
-            project: value(3),
-            image_model: value(4),
         }
     }
 
     /// The file with the edited values, or the first problem.
     fn edited(&self) -> Result<String, String> {
-        let text = self.text.as_ref().map_err(Clone::clone)?;
-        settings::with_openai(text, &self.openai())
+        let mut text = self.text.clone()?;
+        for section in &self.sections {
+            let values: Vec<(&str, Option<&str>)> = section
+                .fields
+                .iter()
+                .zip(&section.values)
+                .map(|((key, _, _), value)| (*key, Some(value.trim())))
+                .collect();
+            text = settings::with_provider(&text, section.table, &values)?;
+        }
+        Ok(text)
     }
 }
-
-/// Label and hint of each of `OPENAI_KEYS`.
-const FIELDS: [(&str, &str); 5] = [
-    ("API key", "sk-..."),
-    ("Base URL", settings::OPENAI_BASE_URL),
-    ("Organization", "org-..."),
-    ("Project", "proj_..."),
-    ("Image model", settings::OPENAI_IMAGE_MODEL),
-];
 
 pub fn show(ctx: &egui::Context, dialog: &mut GlobalSettings) -> End {
     let frame = Frame::window(&ctx.global_style())
@@ -162,51 +201,66 @@ pub fn show(ctx: &egui::Context, dialog: &mut GlobalSettings) -> End {
 }
 
 fn fields(ui: &mut egui::Ui, dialog: &mut GlobalSettings) {
-    ui.label(RichText::new("OpenAI").size(14.0).color(TEXT));
-    ui.label(
-        RichText::new("Any server with the OpenAI API: set its base URL.")
-            .size(12.0)
-            .color(TEXT_WEAK),
-    );
+    let mut changed = false;
+    egui::ScrollArea::vertical()
+        .max_height(ui.ctx().content_rect().height() - 260.0)
+        .auto_shrink([false, true])
+        .show(ui, |ui| {
+            for (n, section) in dialog.sections.iter_mut().enumerate() {
+                if n > 0 {
+                    ui.add_space(16.0);
+                }
+                changed |= section_fields(ui, section);
+            }
+        });
+    if changed {
+        dialog.error = None;
+    }
+}
+
+/// A provider's fields; returns whether one changed.
+fn section_fields(ui: &mut egui::Ui, section: &mut Section) -> bool {
+    ui.label(RichText::new(section.title).size(14.0).color(TEXT));
+    if let Some(note) = section.note {
+        ui.label(RichText::new(note).size(12.0).color(TEXT_WEAK));
+    }
     ui.add_space(8.0);
     let mut changed = false;
-    for (i, (label, hint)) in FIELDS.into_iter().enumerate() {
+    for (i, (_, label, hint)) in section.fields.iter().enumerate() {
         ui.horizontal(|ui| {
-            fixed(ui, 120.0, RichText::new(label).size(13.0).color(TEXT));
+            fixed(ui, 120.0, RichText::new(*label).size(13.0).color(TEXT));
             let secret = i == 0;
             let width = WIDTH - 128.0 - if secret { 32.0 } else { 0.0 };
-            let field = TextEdit::singleline(&mut dialog.values[i])
+            let field = TextEdit::singleline(&mut section.values[i])
                 .desired_width(width)
-                .hint_text(hint)
-                .password(secret && !dialog.show_key)
+                .hint_text(*hint)
+                .password(secret && !section.show_key)
                 .font(egui::FontId::proportional(13.0));
             changed |= ui.add(field).changed();
             if secret {
-                let (icon, tip) = if dialog.show_key {
+                let (icon, tip) = if section.show_key {
                     (Icon::EyeOff, "Hide")
                 } else {
                     (Icon::Eye, "Show")
                 };
                 let button = egui::Button::image(icon.image(16.0, TEXT_WEAK)).frame(false);
                 if ui.add(button).on_hover_text(tip).clicked() {
-                    dialog.show_key = !dialog.show_key;
+                    section.show_key = !section.show_key;
                 }
             }
         });
         ui.add_space(4.0);
     }
-    if changed {
-        dialog.error = None;
-    }
-    if std::env::var(settings::OPENAI_KEY_VAR).is_ok_and(|v| !v.is_empty()) {
+    if std::env::var(section.env_var).is_ok_and(|v| !v.is_empty()) {
         ui.add_space(4.0);
         ui.label(
             RichText::new(format!(
                 "{} is set and is used instead of the key here.",
-                settings::OPENAI_KEY_VAR
+                section.env_var
             ))
             .size(12.0)
             .color(TEXT_WEAK),
         );
     }
+    changed
 }

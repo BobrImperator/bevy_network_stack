@@ -4,9 +4,11 @@ use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
-use base64::Engine;
+use bevy::log::{info, warn};
+
+use base64::Engine as _;
 use serde_json::{Value, json};
 
 use assetc_colors::Image as ColorImage;
@@ -14,7 +16,7 @@ use imgio::Format;
 
 use crate::imagefile::Resample;
 use crate::material::Slot;
-use crate::settings::OpenAi;
+use crate::settings::{Gemini, OpenAi};
 
 /// The part of the texture prompt the user replaces.
 pub const SUBJECT: &str = "[describe the subject]";
@@ -23,7 +25,8 @@ pub const TEXTURE_PROMPT: &str = "Albedo texture of [describe the subject]. Squa
 centered on a pure black background, flat even lighting, no shadows, no highlights, \
 no text, no watermark.";
 
-pub const TEXTURE_SIZE: &str = "1024x1024";
+/// The `Api-Revision` Gemini's Interactions API is called with.
+const GEMINI_REVISION: &str = "2026-05-20";
 
 const TIMEOUT: Duration = Duration::from_secs(300);
 /// Largest response body read: a base64 PNG of 1024 × 1024 is a few MiB.
@@ -71,42 +74,181 @@ fn agent() -> ureq::Agent {
         .into()
 }
 
-/// A PNG of `prompt` from OpenAI's image API, 1024 × 1024.
-pub fn generate_texture(openai: &OpenAi, prompt: &str) -> Result<Vec<u8>, String> {
-    let body = json!({
-        "model": openai.image_model,
-        "prompt": prompt,
-        "n": 1,
-        "size": TEXTURE_SIZE,
-        // The prompt asks for black: keep the model from making it transparent.
-        "background": "opaque",
-        "output_format": "png",
-    });
-    request_image(openai, "images/generations", body)
+// Providers; see docs/features/genai.md#providers.
+
+/// A service images are generated with.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Provider {
+    OpenAi,
+    Gemini,
 }
 
-/// A PNG of `prompt` applied to `image` (a PNG), in `size`, from OpenAI's image edit API.
-pub fn edit_image(
+impl Provider {
+    pub const ALL: [Self; 2] = [Self::OpenAi, Self::Gemini];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::OpenAi => "OpenAI",
+            Self::Gemini => "Gemini",
+        }
+    }
+
+    /// The models the picker lists.
+    pub fn models(self) -> &'static [&'static str] {
+        match self {
+            Self::OpenAi => &["gpt-image-2.5-sunburst", "gpt-image-2.5-flare"],
+            Self::Gemini => &[
+                "gemini-nano-banana-3",
+                "gemini-3.1-flash-image",
+                "gemini-3-pro-image",
+            ],
+        }
+    }
+
+    /// The name of its one quality setting, as the picker shows it.
+    pub fn quality_label(self) -> &'static str {
+        match self {
+            Self::OpenAi => "Quality",
+            Self::Gemini => "Image size",
+        }
+    }
+
+    /// Its quality values, the default first.
+    pub fn qualities(self) -> &'static [&'static str] {
+        match self {
+            Self::OpenAi => &["auto", "low", "medium", "high"],
+            Self::Gemini => &["1K", "2K", "4K"],
+        }
+    }
+
+    pub fn default_quality(self) -> &'static str {
+        self.qualities()[0]
+    }
+}
+
+/// A provider, model and quality to generate with.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Choice {
+    pub provider: Provider,
+    pub model: String,
+    pub quality: String,
+}
+
+impl Choice {
+    pub fn new(provider: Provider, model: &str) -> Self {
+        Self {
+            provider,
+            model: model.to_owned(),
+            quality: provider.default_quality().to_owned(),
+        }
+    }
+}
+
+impl std::fmt::Display for Choice {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "{} {} ({})",
+            self.provider.name(),
+            self.model,
+            self.quality
+        )
+    }
+}
+
+/// A provider's credentials, from the settings.
+#[derive(Debug, Clone)]
+pub enum Credentials {
+    OpenAi(OpenAi),
+    Gemini(Gemini),
+}
+
+impl Credentials {
+    pub fn provider(&self) -> Provider {
+        match self {
+            Self::OpenAi(_) => Provider::OpenAi,
+            Self::Gemini(_) => Provider::Gemini,
+        }
+    }
+
+    /// The model the settings name.
+    pub fn image_model(&self) -> &str {
+        match self {
+            Self::OpenAi(o) => &o.image_model,
+            Self::Gemini(g) => &g.image_model,
+        }
+    }
+}
+
+/// What requests are sent with: a configured provider and the choice made for it.
+#[derive(Debug, Clone)]
+pub struct Engine {
+    pub credentials: Credentials,
+    pub choice: Choice,
+}
+
+impl Engine {
+    /// The size (OpenAI) or aspect ratio (Gemini) asked for an image like `width` × `height`.
+    pub fn shape(&self, width: u32, height: u32) -> &'static str {
+        match self.choice.provider {
+            Provider::OpenAi => request_size(width, height),
+            Provider::Gemini => aspect_ratio(width, height),
+        }
+    }
+
+    /// A PNG of `prompt`, from `image` (a PNG) when given, shaped like `width` × `height`.
+    pub fn generate(
+        &self,
+        prompt: &str,
+        image: Option<&[u8]>,
+        width: u32,
+        height: u32,
+    ) -> Result<Vec<u8>, String> {
+        let shape = self.shape(width, height);
+        let bytes = match &self.credentials {
+            Credentials::OpenAi(openai) => openai_image(openai, &self.choice, prompt, image, shape),
+            Credentials::Gemini(gemini) => gemini_image(gemini, &self.choice, prompt, image, shape),
+        }?;
+        to_png(bytes)
+    }
+}
+
+/// `bytes` as PNG: unchanged when they are one, else decoded and encoded.
+fn to_png(bytes: Vec<u8>) -> Result<Vec<u8>, String> {
+    if bytes.starts_with(PNG_MAGIC) {
+        return Ok(bytes);
+    }
+    let (image, _) = crate::imagefile::decode(&bytes, "")
+        .map_err(|e| format!("The answer is not an image assetc reads: {e}"))?;
+    crate::imagefile::encode_png(&image)
+}
+
+/// OpenAI's Image API: generations, or edits from `image`.
+fn openai_image(
     openai: &OpenAi,
+    choice: &Choice,
     prompt: &str,
-    image: &[u8],
+    image: Option<&[u8]>,
     size: &str,
 ) -> Result<Vec<u8>, String> {
-    let data = base64::engine::general_purpose::STANDARD.encode(image);
-    let body = json!({
-        "model": openai.image_model,
+    let mut body = json!({
+        "model": choice.model,
         "prompt": prompt,
-        "images": [{ "image_url": format!("data:image/png;base64,{data}") }],
         "n": 1,
         "size": size,
+        "quality": choice.quality,
+        // The prompts ask for black: keep the model from making it transparent.
         "background": "opaque",
         "output_format": "png",
     });
-    request_image(openai, "images/edits", body)
-}
-
-/// Posts `body` to `<base_url>/<endpoint>` and returns the answer's PNG.
-fn request_image(openai: &OpenAi, endpoint: &str, body: Value) -> Result<Vec<u8>, String> {
+    let endpoint = match image {
+        Some(image) => {
+            let data = base64::engine::general_purpose::STANDARD.encode(image);
+            body["images"] = json!([{ "image_url": format!("data:image/png;base64,{data}") }]);
+            "images/edits"
+        }
+        None => "images/generations",
+    };
     let agent = agent();
     let mut request = agent
         .post(format!("{}/{endpoint}", openai.base_url))
@@ -117,7 +259,76 @@ fn request_image(openai: &OpenAi, endpoint: &str, body: Value) -> Result<Vec<u8>
     if let Some(project) = &openai.project {
         request = request.header("OpenAI-Project", project);
     }
-    let response = request.send_json(body).map_err(|e| e.to_string())?;
+    let value = answer("OpenAI", request.send_json(body))?;
+    match image_of(&value)? {
+        Image::Base64(data) => base64::engine::general_purpose::STANDARD
+            .decode(data)
+            .map_err(|e| format!("The image is not valid base64: {e}")),
+        Image::Url(url) => download(&agent, url),
+    }
+}
+
+/// The Gemini Interactions API, with `image` as input when given.
+fn gemini_image(
+    gemini: &Gemini,
+    choice: &Choice,
+    prompt: &str,
+    image: Option<&[u8]>,
+    ratio: &str,
+) -> Result<Vec<u8>, String> {
+    let mut input = Vec::new();
+    if let Some(image) = image {
+        let data = base64::engine::general_purpose::STANDARD.encode(image);
+        input.push(json!({ "type": "image", "mime_type": "image/png", "data": data }));
+    }
+    input.push(json!({ "type": "text", "text": prompt }));
+    let body = json!({
+        "model": choice.model,
+        "input": input,
+        "response_format": {
+            "type": "image",
+            "mime_type": "image/png",
+            "background": "opaque",
+            "aspect_ratio": ratio,
+            "image_size": choice.quality,
+        },
+    });
+    let request = agent()
+        .post(format!("{}/interactions", gemini.base_url))
+        .header("x-goog-api-key", &gemini.api_key)
+        .header("Api-Revision", GEMINI_REVISION);
+    let value = answer("Gemini", request.send_json(body))?;
+    let content: Vec<&Value> = value["steps"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|step| step["type"] == "model_output")
+        .flat_map(|step| step["content"].as_array().into_iter().flatten())
+        .collect();
+    if let Some(data) = content
+        .iter()
+        .find(|c| c["type"] == "image")
+        .and_then(|c| c["data"].as_str())
+    {
+        return base64::engine::general_purpose::STANDARD
+            .decode(data)
+            .map_err(|e| format!("The image is not valid base64: {e}"));
+    }
+    let text = content
+        .iter()
+        .find(|c| c["type"] == "text")
+        .and_then(|c| c["text"].as_str())
+        .map(|t| format!(": {}", t.chars().take(200).collect::<String>()))
+        .unwrap_or_default();
+    Err(format!("Gemini answered without an image{text}"))
+}
+
+/// The JSON of a successful answer, or the provider's error.
+fn answer(
+    provider: &str,
+    response: Result<ureq::http::Response<ureq::Body>, ureq::Error>,
+) -> Result<Value, String> {
+    let response = response.map_err(|e| e.to_string())?;
     let status = response.status();
     let text = response
         .into_body()
@@ -130,19 +341,34 @@ fn request_image(openai: &OpenAi, endpoint: &str, body: Value) -> Result<Vec<u8>
         return Err(value
             .as_ref()
             .and_then(error_message)
-            .unwrap_or_else(|| format!("OpenAI answered {status}")));
+            .unwrap_or_else(|| format!("{provider} answered {status}")));
     }
-    let value = value.ok_or("OpenAI answered with a body that is not JSON")?;
-    let bytes = match image_of(&value)? {
-        Image::Base64(data) => base64::engine::general_purpose::STANDARD
-            .decode(data)
-            .map_err(|e| format!("The image is not valid base64: {e}"))?,
-        Image::Url(url) => download(&agent, url)?,
-    };
-    if !bytes.starts_with(PNG_MAGIC) {
-        return Err("OpenAI answered with an image that is not a PNG".into());
-    }
-    Ok(bytes)
+    value.ok_or_else(|| format!("{provider} answered with a body that is not JSON"))
+}
+
+/// The Gemini aspect ratios a map may ask for.
+const RATIOS: [(&str, f32); 8] = [
+    ("1:1", 1.0),
+    ("3:2", 1.5),
+    ("2:3", 2.0 / 3.0),
+    ("4:3", 4.0 / 3.0),
+    ("3:4", 0.75),
+    ("16:9", 16.0 / 9.0),
+    ("9:16", 9.0 / 16.0),
+    ("21:9", 21.0 / 9.0),
+];
+
+/// The Gemini aspect ratio nearest that of a `width` × `height` image.
+pub fn aspect_ratio(width: u32, height: u32) -> &'static str {
+    let aspect = (width.max(1) as f32 / height.max(1) as f32).ln();
+    RATIOS
+        .iter()
+        .min_by(|a, b| {
+            (a.1.ln() - aspect)
+                .abs()
+                .total_cmp(&(b.1.ln() - aspect).abs())
+        })
+        .map_or("1:1", |r| r.0)
 }
 
 // Material maps; see docs/features/genai.md#material.
@@ -350,6 +576,8 @@ pub struct Job {
     pub kind: JobKind,
     /// The texture written, or the material's albedo.
     pub source: PathBuf,
+    /// When it was started.
+    pub started: Instant,
     targets: Vec<PathBuf>,
     outcomes: Outcomes,
 }
@@ -360,6 +588,7 @@ impl Job {
         Self {
             kind,
             source,
+            started: Instant::now(),
             targets,
             outcomes,
         }
@@ -385,13 +614,17 @@ impl Job {
         }
     }
 
-    /// Generates `prompt` into `path`.
-    pub fn texture(openai: OpenAi, prompt: String, path: PathBuf) -> Self {
+    /// Generates `prompt` into `path`, a square texture.
+    pub fn texture(engine: Engine, prompt: String, path: PathBuf) -> Self {
         let job = Self::new(JobKind::Texture, path.clone(), vec![path.clone()]);
         let report = job.reporter(0);
         std::thread::spawn(move || {
-            let result =
-                generate_texture(&openai, &prompt).and_then(|bytes| write_new(&path, &bytes));
+            info!(target: LOG, "generating texture {} with {}", path.display(), engine.choice);
+            let start = Instant::now();
+            let result = engine
+                .generate(&prompt, None, 1, 1)
+                .and_then(|bytes| write_new(&path, &bytes));
+            log_end(&path, start, &result, None);
             report(Outcome {
                 written: result.is_ok(),
                 error: result.err(),
@@ -402,7 +635,7 @@ impl Job {
     }
 
     /// Generates the `maps` of `albedo`, one request each, all at once.
-    pub fn material(openai: OpenAi, albedo: PathBuf, maps: Vec<Slot>) -> Self {
+    pub fn material(engine: Engine, albedo: PathBuf, maps: Vec<Slot>) -> Self {
         let targets = maps.iter().map(|&slot| map_path(&albedo, slot)).collect();
         let job = Self::new(JobKind::Material, albedo.clone(), targets);
         let reporters: Vec<_> = (0..maps.len()).map(|i| job.reporter(i)).collect();
@@ -412,6 +645,7 @@ impl Job {
             let (upload, width, height) = match prepared {
                 Ok(p) => p,
                 Err(e) => {
+                    warn!(target: LOG, "{} cannot be read: {e}", albedo.display());
                     for (slot, report) in maps.iter().zip(reporters) {
                         report(Outcome {
                             path: map_path(&albedo, *slot),
@@ -423,34 +657,77 @@ impl Job {
                 }
             };
             let upload = Arc::new(upload);
-            let size = request_size(width, height);
             for (slot, report) in maps.into_iter().zip(reporters) {
-                let (openai, upload) = (openai.clone(), Arc::clone(&upload));
+                let (engine, upload, albedo) =
+                    (engine.clone(), Arc::clone(&upload), albedo.clone());
                 let path = map_path(&albedo, slot);
                 std::thread::spawn(move || {
-                    let result = edit_image(&openai, &map_prompt(slot), &upload, size)
+                    info!(
+                        target: LOG,
+                        "generating {} map {} from {} with {}, {}",
+                        slot.label().to_lowercase(),
+                        path.display(),
+                        albedo.display(),
+                        engine.choice,
+                        engine.shape(width, height)
+                    );
+                    let start = Instant::now();
+                    let result = engine
+                        .generate(&map_prompt(slot), Some(&upload), width, height)
                         .and_then(|answer| finish_map(&answer, slot, width, height))
                         .and_then(|png| write_new(&path, &png));
+                    log_end(&path, start, &result, Some((width, height)));
                     report(match result {
                         Ok(()) => Outcome {
                             path,
                             error: None,
                             written: true,
                         },
-                        Err(e) => Outcome {
+                        Err(e) => {
                             // Still a file, fully red, so the gap shows.
-                            written: red_png(width, height)
+                            let written = red_png(width, height)
                                 .and_then(|png| write_new(&path, &png))
-                                .is_ok(),
-                            error: Some(e),
-                            path,
-                        },
+                                .is_ok();
+                            if written {
+                                info!(target: LOG, "wrote {} ({width}x{height}, red)", path.display());
+                            }
+                            Outcome {
+                                written,
+                                error: Some(e),
+                                path,
+                            }
+                        }
                     });
                 });
             }
         });
         job
     }
+}
+
+/// The log target of GenAI; see docs/features/genai.md#logs.
+const LOG: &str = "assetc::genai";
+
+/// Logs how writing `path` ended; `size` is the image's when known.
+fn log_end(path: &Path, start: Instant, result: &Result<(), String>, size: Option<(u32, u32)>) {
+    let seconds = start.elapsed().as_secs_f32();
+    match result {
+        Ok(()) => {
+            let (w, h) = size.unwrap_or_else(|| png_size(path));
+            info!(target: LOG, "wrote {} ({w}x{h}) in {seconds:.1}s", path.display());
+        }
+        Err(e) => warn!(target: LOG, "{} failed after {seconds:.1}s: {e}", path.display()),
+    }
+}
+
+/// The size of the PNG at `path`, from its header; 0 × 0 when unreadable.
+fn png_size(path: &Path) -> (u32, u32) {
+    let head = fs::read(path).unwrap_or_default();
+    let word = |at: usize| {
+        head.get(at..at + 4)
+            .map_or(0, |b| u32::from_be_bytes([b[0], b[1], b[2], b[3]]))
+    };
+    (word(16), word(20))
 }
 
 enum Image<'a> {

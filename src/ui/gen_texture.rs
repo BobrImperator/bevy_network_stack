@@ -1,28 +1,23 @@
 //! The Generate Texture dialog; see docs/features/genai.md#texture.
 
 use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant};
 
 use bevy_egui::egui::{self, Align, Frame, Key, Layout, Modifiers, RichText, Stroke, TextEdit};
 
 use super::config_dialog::dialog_button;
+use super::genai_pick::Picker;
 use super::make_material::fixed;
-use crate::genai;
-use crate::settings::{self, OpenAi};
+use crate::genai::{self, Choice};
 use crate::theme::{BG_PANEL, CHANNEL_R, STROKE, TEXT, TEXT_WEAK};
 
 const WIDTH: f32 = 560.0;
-/// How often the settings file is read again while the dialog is open.
-const SETTINGS_EVERY: Duration = Duration::from_secs(1);
 
 pub struct GenTexture {
     /// The folder the texture is written to.
     pub dir: PathBuf,
     name: String,
     prompt: String,
-    /// OpenAI as the settings give it, or why not, read at `read_at`.
-    openai: Result<OpenAi, String>,
-    read_at: Instant,
+    picker: Picker,
     focused: bool,
 }
 
@@ -30,18 +25,18 @@ pub struct GenTexture {
 pub enum End {
     Open,
     Cancel,
-    /// Generating in the background.
-    Started(crate::genai::Job),
+    /// Generating in the background, with the choice it was made with.
+    Started(crate::genai::Job, Choice),
 }
 
 impl GenTexture {
-    pub fn new(dir: PathBuf) -> Self {
+    /// `last` is the session's last model choice.
+    pub fn new(dir: PathBuf, last: Option<&Choice>) -> Self {
         Self {
             dir,
             name: String::new(),
             prompt: genai::TEXTURE_PROMPT.into(),
-            openai: read_openai(),
-            read_at: Instant::now(),
+            picker: Picker::new(last),
             focused: false,
         }
     }
@@ -66,31 +61,17 @@ impl GenTexture {
         if let Some(p) = genai::prompt_problem(&self.prompt) {
             return Some(p);
         }
-        self.openai.as_ref().err().cloned()
+        self.picker.problem()
     }
 
-    fn start(&self) -> Option<genai::Job> {
-        let openai = self.openai.clone().ok()?;
-        Some(genai::Job::texture(
-            openai,
-            self.prompt.clone(),
-            self.path(),
+    fn start(&self) -> Option<(genai::Job, Choice)> {
+        let engine = self.picker.engine()?;
+        let choice = engine.choice.clone();
+        Some((
+            genai::Job::texture(engine, self.prompt.clone(), self.path()),
+            choice,
         ))
     }
-}
-
-/// OpenAI as the settings give it, or why it cannot be used.
-pub fn read_openai() -> Result<OpenAi, String> {
-    let settings = settings::load().map_err(|e| e.to_string())?;
-    settings.openai().ok_or_else(|| {
-        let at = settings::path()
-            .map(|p| p.display().to_string())
-            .unwrap_or_else(|| "the user settings".into());
-        format!(
-            "No OpenAI API key: set api_key under [providers.openai] in {at}, or {}",
-            settings::OPENAI_KEY_VAR
-        )
-    })
 }
 
 pub fn show(
@@ -99,10 +80,7 @@ pub fn show(
     input: &Path,
     pending: &[PathBuf],
 ) -> End {
-    if dialog.read_at.elapsed() >= SETTINGS_EVERY {
-        dialog.openai = read_openai();
-        dialog.read_at = Instant::now();
-    }
+    dialog.picker.refresh();
     let problem = dialog.problem(pending);
     // Taken before the prompt field sees it, so it does not add a new line.
     let shortcut = ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::Enter));
@@ -141,9 +119,9 @@ pub fn show(
     }
     if generate
         && matches!(end, End::Open)
-        && let Some(job) = dialog.start()
+        && let Some((job, choice)) = dialog.start()
     {
-        end = End::Started(job);
+        end = End::Started(job, choice);
     }
     end
 }
@@ -174,6 +152,8 @@ fn fields(ui: &mut egui::Ui, dialog: &mut GenTexture, input: &Path) {
             ui.add(egui::Label::new(RichText::new(shown).size(12.0).color(TEXT_WEAK)).truncate());
         });
     }
+    ui.add_space(8.0);
+    dialog.picker.ui(ui, "gen_texture");
     ui.add_space(12.0);
     ui.label(label("Prompt"));
     ui.add_space(4.0);

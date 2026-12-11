@@ -54,7 +54,9 @@ mod crop;
 mod curve;
 mod custom;
 mod data;
+mod gen_material;
 mod gen_texture;
+mod genai_pick;
 mod global_settings;
 mod graph;
 mod make_atlas;
@@ -137,8 +139,10 @@ struct UiState {
     genai_jobs: Vec<crate::genai::Job>,
     /// Maps GenAI could not generate, with why; see docs/features/genai.md#results.
     genai_marks: HashMap<PathBuf, String>,
-    /// The material maps a confirmation asks to generate: albedo, maps, OpenAI.
-    confirm_material: Option<(PathBuf, Vec<crate::material::Slot>, crate::settings::OpenAi)>,
+    /// The Generate Material dialog, open; see docs/features/genai.md#confirmation.
+    gen_material: Option<gen_material::GenMaterial>,
+    /// The model last chosen for GenAI in the session; see docs/features/genai.md#model-picker.
+    genai_choice: Option<crate::genai::Choice>,
     /// An Input row being dragged to a folder.
     tree_drag: Option<TreeDrag>,
     /// A failed file operation, shown in the status bar until the next operation or build.
@@ -713,7 +717,8 @@ impl Default for UiState {
             gen_texture: None,
             genai_jobs: Vec::new(),
             genai_marks: HashMap::new(),
-            confirm_material: None,
+            gen_material: None,
+            genai_choice: None,
             tree_drag: None,
             notice: None,
             canvas_options: HashMap::new(),
@@ -1052,6 +1057,7 @@ fn shell(
                     ModelStatus::Loading(since) => Some(since),
                     _ => None,
                 },
+                state.genai_jobs.iter().map(|j| j.started).min(),
             ]
             .into_iter()
             .flatten()
@@ -1062,6 +1068,7 @@ fn shell(
                 &state.build,
                 busy_since,
                 state.notice.as_deref(),
+                !state.genai_jobs.is_empty(),
             )
         });
 
@@ -1517,7 +1524,7 @@ fn shell(
     make_material_dialog(&ctx, &mut state, &project);
     make_atlas_dialog(&ctx, &mut state, &project);
     gen_texture_dialog(&ctx, &mut state, &project);
-    confirm_material(&ctx, &mut state);
+    gen_material_dialog(&ctx, &mut state);
     poll_genai(&ctx, &mut state);
     if let Some(op) = state.edit.take() {
         apply_file_op(&mut state, &project, op);
@@ -2474,6 +2481,7 @@ fn status_bar(
     build: &BuildStatus,
     busy_since: Option<Instant>,
     notice: Option<&str>,
+    generating: bool,
 ) {
     ui.horizontal(|ui| {
         let busy = busy_since.is_some_and(|since| since.elapsed() >= LOADER_DELAY);
@@ -2493,6 +2501,7 @@ fn status_bar(
                 ui.label("Packing…")
             }
             BuildStatus::Running(..) => ui.label("Building…"),
+            _ if generating => ui.label("Generating…"),
             _ if busy => ui.label("Processing…"),
             BuildStatus::Finished(message) => ui.label(message),
             BuildStatus::Idle if project.root.is_some() => ui.label("Ready"),
@@ -2549,7 +2558,7 @@ fn left_sidebar(ui: &mut Ui, state: &mut UiState, project: &Project, trees: &Fil
                 && state.make_material.is_none()
                 && state.make_atlas.is_none()
                 && state.gen_texture.is_none()
-                && state.confirm_material.is_none()
+                && state.gen_material.is_none()
                 && state.global_settings.is_none()
                 && state.config.is_none()
                 && !state.licenses
@@ -2736,7 +2745,8 @@ fn left_sidebar(ui: &mut Ui, state: &mut UiState, project: &Project, trees: &Fil
                     state.make_atlas = Some(crate::groups::AtlasPlan::new(files));
                 }
                 Some(TreeAction::GenTexture(dir)) => {
-                    state.gen_texture = Some(gen_texture::GenTexture::new(dir));
+                    let last = state.genai_choice.as_ref();
+                    state.gen_texture = Some(gen_texture::GenTexture::new(dir, last));
                 }
                 Some(TreeAction::GenMaterial(albedo)) => ask_material(state, albedo),
                 Some(TreeAction::Op(op)) => apply_file_op(state, project, op),
@@ -3933,8 +3943,9 @@ fn gen_texture_dialog(ctx: &egui::Context, state: &mut UiState, project: &Projec
     match gen_texture::show(ctx, dialog, &input, &pending) {
         gen_texture::End::Open => {}
         gen_texture::End::Cancel => state.gen_texture = None,
-        gen_texture::End::Started(job) => {
+        gen_texture::End::Started(job, choice) => {
             state.gen_texture = None;
+            state.genai_choice = Some(choice);
             state.genai_jobs.push(job);
         }
     }
@@ -3953,13 +3964,6 @@ fn genai_pending(state: &UiState) -> Vec<PathBuf> {
 /// docs/features/genai.md#confirmation.
 fn ask_material(state: &mut UiState, albedo: PathBuf) {
     let name = file_name(&albedo);
-    let openai = match gen_texture::read_openai() {
-        Ok(openai) => openai,
-        Err(e) => {
-            state.notice = Some(format!("Generate Material failed: {e}"));
-            return;
-        }
-    };
     let pending = genai_pending(state);
     let maps: Vec<_> = crate::genai::MAPS
         .into_iter()
@@ -3974,44 +3978,22 @@ fn ask_material(state: &mut UiState, albedo: PathBuf) {
         ));
         return;
     }
-    state.confirm_material = Some((albedo, maps, openai));
+    let last = state.genai_choice.as_ref();
+    state.gen_material = Some(gen_material::GenMaterial::new(albedo, maps, last));
 }
 
-fn confirm_material(ctx: &egui::Context, state: &mut UiState) {
-    let Some((albedo, maps, _)) = &state.confirm_material else {
+fn gen_material_dialog(ctx: &egui::Context, state: &mut UiState) {
+    let Some(dialog) = &mut state.gen_material else {
         return;
     };
-    let names = |slots: &mut dyn Iterator<Item = crate::material::Slot>| {
-        slots
-            .map(|slot| file_name(&crate::genai::map_path(albedo, slot)))
-            .collect::<Vec<_>>()
-            .join(", ")
-    };
-    let mut message = format!(
-        "Generates {} from {} with OpenAI: one request per map, sent at once.",
-        names(&mut maps.iter().copied()),
-        file_name(albedo)
-    );
-    let skipped = names(&mut crate::genai::MAPS.into_iter().filter(|s| !maps.contains(s)));
-    if !skipped.is_empty() {
-        message += &format!(" Skipped, already there: {skipped}.");
-    }
-    match dialog(
-        ctx,
-        "confirm_material",
-        "Generate material maps?",
-        &message,
-        "Generate",
-    ) {
-        Some(true) => {
-            if let Some((albedo, maps, openai)) = state.confirm_material.take() {
-                state
-                    .genai_jobs
-                    .push(crate::genai::Job::material(openai, albedo, maps));
-            }
+    match gen_material::show(ctx, dialog) {
+        gen_material::End::Open => {}
+        gen_material::End::Cancel => state.gen_material = None,
+        gen_material::End::Started(job, choice) => {
+            state.gen_material = None;
+            state.genai_choice = Some(choice);
+            state.genai_jobs.push(job);
         }
-        Some(false) => state.confirm_material = None,
-        None => {}
     }
 }
 
