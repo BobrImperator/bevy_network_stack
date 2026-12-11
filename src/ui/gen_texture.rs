@@ -16,6 +16,9 @@ const WIDTH: f32 = 560.0;
 /// How often the settings file is read again while the dialog is open.
 const SETTINGS_EVERY: Duration = Duration::from_secs(1);
 
+/// A request's answer, filled in by its thread.
+type Answer = Arc<Mutex<Option<Result<Vec<u8>, String>>>>;
+
 pub struct GenTexture {
     /// The folder the texture is written to.
     pub dir: PathBuf,
@@ -27,7 +30,7 @@ pub struct GenTexture {
     /// The last request's failure.
     error: Option<String>,
     /// The request in flight: its answer once it has one.
-    job: Option<Arc<Mutex<Option<Result<Vec<u8>, String>>>>>,
+    job: Option<Answer>,
     focused: bool,
 }
 
@@ -76,7 +79,7 @@ impl GenTexture {
             return;
         };
         let prompt = self.prompt.clone();
-        let job = Arc::new(Mutex::new(None));
+        let job: Answer = Arc::new(Mutex::new(None));
         let answer = Arc::clone(&job);
         std::thread::spawn(move || {
             let result = genai::generate_texture(&openai, &prompt);
