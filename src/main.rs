@@ -45,6 +45,7 @@ mod presets;
 mod preview3d;
 mod preview_custom;
 mod relocate;
+mod settings;
 mod shader;
 mod structs;
 mod texture;

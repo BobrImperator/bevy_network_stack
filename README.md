@@ -50,6 +50,15 @@ Builds are incremental: a build cache in the output (`.assetc-cache.json`) lets 
 
 Pushing a tag `v<version>` (matching the version in `Cargo.toml`) builds `assetc` for Linux x64, macOS Apple silicon and Windows x64 on GitHub Actions and attaches the archives to a GitHub release; see [docs/features/release.md](docs/features/release.md). The crates are published by hand (`make publish`).
 
+## User settings (`settings.toml`)
+
+Credentials of outside services (providers such as OpenAI) are kept per user, not per project, in `~/.config/assetc/settings.toml` (`%APPDATA%\assetc\settings.toml` on Windows), so they are never committed. `OPENAI_API_KEY` overrides the key in the file. See [docs/features/user-settings.md](docs/features/user-settings.md) and [docs/spec/settings.toml.md](docs/spec/settings.toml.md).
+
+```toml
+[providers.openai]
+api_key = "sk-..."
+```
+
 ## Configuration (`assetc.toml`)
 
 Every key is optional; an empty file builds `assets/` into `build/`. Full reference: [docs/spec/assetc.toml.md](docs/spec/assetc.toml.md).
