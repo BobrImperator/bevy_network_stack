@@ -308,7 +308,7 @@ impl Source {
             roughness: self.roughness.unwrap_or(1.0),
             occlusion_strength: self.occlusion_strength.unwrap_or(1.0),
             normal_scale: self.normal_scale.unwrap_or(1.0),
-            height_scale: self.height_scale.unwrap_or(0.05),
+            height_scale: self.height_scale.unwrap_or(0.01),
             height_midlevel: self.height_midlevel.unwrap_or(0.5),
             alpha_cutoff: self.alpha_cutoff.unwrap_or(0.5),
             alpha_mode: self.alpha_mode.unwrap_or(if has(Slot::Opacity) {
@@ -578,7 +578,7 @@ mod tests {
         assert_eq!(m.base_color, [1.0; 4]);
         assert_eq!((m.metallic, m.roughness), (0.0, 1.0));
         assert_eq!(m.emissive, [0.0; 3]);
-        assert_eq!((m.height_scale, m.height_midlevel), (0.05, 0.5));
+        assert_eq!((m.height_scale, m.height_midlevel), (0.01, 0.5));
         assert_eq!(m.alpha_mode, AlphaMode::Opaque);
         assert_eq!(m.height_mode, HeightMode::Parallax);
     }

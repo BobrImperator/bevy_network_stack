@@ -3965,21 +3965,26 @@ fn genai_pending(state: &UiState) -> Vec<PathBuf> {
 fn ask_material(state: &mut UiState, albedo: PathBuf) {
     let name = file_name(&albedo);
     let pending = genai_pending(state);
-    let maps: Vec<_> = crate::genai::MAPS
+    let skipped: Vec<_> = crate::genai::MAPS
         .into_iter()
-        .filter(|&slot| {
-            !crate::genai::map_exists(&albedo, slot)
-                && !pending.contains(&crate::genai::map_path(&albedo, slot))
+        .filter_map(|slot| {
+            if crate::genai::map_exists(&albedo, slot) {
+                Some((slot, "already there"))
+            } else if pending.contains(&crate::genai::map_path(&albedo, slot)) {
+                Some((slot, "being generated"))
+            } else {
+                None
+            }
         })
         .collect();
-    if maps.is_empty() {
+    if skipped.len() == crate::genai::MAPS.len() {
         state.notice = Some(format!(
             "Generate Material: every map of {name} is already there"
         ));
         return;
     }
     let last = state.genai_choice.as_ref();
-    state.gen_material = Some(gen_material::GenMaterial::new(albedo, maps, last));
+    state.gen_material = Some(gen_material::GenMaterial::new(albedo, &skipped, last));
 }
 
 fn gen_material_dialog(ctx: &egui::Context, state: &mut UiState) {

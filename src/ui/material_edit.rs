@@ -353,13 +353,15 @@ pub fn material_tab(ui: &mut Ui, inspected: &mut Inspected) -> Option<Source> {
                         ["Mode", "alpha_mode"],
                         "Opaque ignores alpha. Mask drops pixels below the cutoff. Blend mixes pixels with what is behind them.",
                         &mut s.alpha_mode,
+                        // Mask with an opacity map: what the preview and the build use.
+                        defaults.alpha_mode,
                         &[
                             (AlphaMode::Opaque, "Opaque"),
                             (AlphaMode::Mask, "Mask"),
                             (AlphaMode::Blend, "Blend"),
                         ],
                     );
-                    if s.alpha_mode == Some(AlphaMode::Mask) {
+                    if s.alpha_mode.unwrap_or(defaults.alpha_mode) == AlphaMode::Mask {
                         unit_row(
                             ui,
                             ["Cutoff", "alpha_cutoff"],
@@ -383,6 +385,7 @@ pub fn material_tab(ui: &mut Ui, inspected: &mut Inspected) -> Option<Source> {
                         ["Y direction", "normal_y"],
                         "Which way the normal map's green channel points. Maps from DirectX tools (Unreal, Substance's DirectX preset) need DirectX.",
                         &mut s.normal_y,
+                        NormalY::default(),
                         &[
                             (NormalY::Gl, "OpenGL (+Y up)"),
                             (NormalY::Dx, "DirectX (+Y down)"),
@@ -406,6 +409,7 @@ pub fn material_tab(ui: &mut Ui, inspected: &mut Inspected) -> Option<Source> {
                         ["Mode", "height_mode"],
                         "Parallax fakes depth in the shader. Displacement moves the vertices and needs a dense mesh.",
                         &mut s.height_mode,
+                        defaults.height_mode,
                         &[
                             (HeightMode::Parallax, "Parallax"),
                             (HeightMode::Displacement, "Displacement"),
@@ -607,14 +611,16 @@ fn number_row(
 }
 
 /// One of `options`, shown by name.
-pub(super) fn choice_row<T: Copy + PartialEq + Default>(
+/// `default` is what applies while the key is not set, with the material's maps counted.
+pub(super) fn choice_row<T: Copy + PartialEq>(
     ui: &mut Ui,
     names: [&str; 2],
     help: &str,
     value: &mut Option<T>,
+    default: T,
     options: &[(T, &str)],
 ) {
-    let current = value.unwrap_or_default();
+    let current = value.unwrap_or(default);
     let name = |v: T| {
         options
             .iter()

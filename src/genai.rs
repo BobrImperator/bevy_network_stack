@@ -22,8 +22,8 @@ use crate::settings::{Gemini, OpenAi};
 pub const SUBJECT: &str = "[describe the subject]";
 
 pub const TEXTURE_PROMPT: &str = "Albedo texture of [describe the subject]. Square image, \
-viewed straight on. A surface or material fills the whole image edge to edge as a seamless \
-tileable texture, with no border or frame. An object that does not cover the whole image is \
+viewed straight on. [A surface or material fills the whole image edge to edge as a seamless \
+tileable texture, with no border or frame.] An object that does not cover the whole image is \
 centered on a pure black background, and everything around it is pure black. Flat even \
 lighting, no shadows, no highlights, no text, no watermark.";
 
@@ -376,14 +376,20 @@ pub fn aspect_ratio(width: u32, height: u32) -> &'static str {
 // Material maps; see docs/features/genai.md#material.
 
 /// The maps a material gets from its albedo, in order.
-pub const MAPS: [Slot; 6] = [
+pub const MAPS: [Slot; 7] = [
     Slot::Normal,
     Slot::Roughness,
     Slot::Height,
     Slot::Occlusion,
     Slot::Metallic,
     Slot::Opacity,
+    Slot::Emissive,
 ];
+
+/// Whether a map is checked to start with: most materials have no opacity or emissive map.
+pub fn checked_first(slot: Slot) -> bool {
+    !matches!(slot, Slot::Opacity | Slot::Emissive)
+}
 
 /// Longest side of the albedo sent.
 pub const UPLOAD_MAX: u32 = 1536;
@@ -436,7 +442,14 @@ fully transparent (holes, gaps, cut-out shapes and empty background), gray only 
 semi-transparent parts such as thin fabric or glass, and anti-aliased edges. Where the albedo is \
 an empty pure black background, output black."
         }
-        Slot::BaseColor | Slot::Emissive => "",
+        Slot::Emissive => {
+            "Emissive map: only the parts that give off light of their own \
+(lamps, screens, LEDs, glowing runes or crystals, lava, embers, neon, fire) in the color they \
+glow, brightest where they glow most; everything else, which only reflects light, pure black. A \
+surface with nothing that glows is entirely pure black. Where the albedo is an empty pure black \
+background, output black."
+        }
+        Slot::BaseColor => "",
     }
 }
 
@@ -517,12 +530,12 @@ pub fn upload_png(albedo: &ColorImage) -> Result<Vec<u8>, String> {
 }
 
 /// A map's answer as written: resized to `width` × `height` with Catmull-Rom, grayscale for
-/// every map but the normal map.
+/// every map but the normal and emissive maps.
 pub fn finish_map(answer: &[u8], slot: Slot, width: u32, height: u32) -> Result<Vec<u8>, String> {
     let (image, _) = crate::imagefile::decode(answer, "png")?;
     let image = crate::imagefile::resize(&image, width, height, Resample::CatmullRom);
     let pixels = image.pixels.as_chunks::<4>().0;
-    let (format, data): (Format, Vec<u8>) = if slot == Slot::Normal {
+    let (format, data): (Format, Vec<u8>) = if matches!(slot, Slot::Normal | Slot::Emissive) {
         let rgb = pixels.iter().flat_map(|p| [p[0], p[1], p[2]]);
         (Format::Rgb8Unorm, rgb.collect())
     } else {
