@@ -26,6 +26,8 @@ Right-clicking an Input row, or the empty area below the last row (the
 | New Data ▸ Directed Graph | as New Folder, see [`graphs.md`](graphs.md#creating) | always |
 | New Data ▸ Instance  | as New Folder, see [`instances.md`](instances.md#creating) | always |
 | New Data ▸ Tree      | as New Folder, see [`trees.md`](trees.md#creating) | always |
+| GenAI ▸ Texture…     | as New Folder, see [`genai.md`](genai.md#texture) | always |
+| GenAI ▸ Material     | disabled placeholder, see [`genai.md`](genai.md#material) | always |
 | Rename               | the row                                   | rows               |
 | Delete               | the row                                   | rows               |
 

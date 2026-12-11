@@ -117,6 +117,10 @@ the dialog look of [file operations](file-operations.md) (`BG_PANEL`, 1 px
 | base64               | embedded glTF data     | MIT or Apache-2.0           | github.com/marshallpierce/rust-base64 |
 | webbrowser           | opening links          | MIT or Apache-2.0           | github.com/amodm/webbrowser-rs |
 | BLAKE3               | hashing in Bevy, pure Rust | CC0-1.0 or Apache-2.0   | github.com/BLAKE3-team/BLAKE3 |
+| ureq                 | HTTP requests to AI services | MIT or Apache-2.0     | github.com/algesten/ureq |
+| rustls               | TLS                    | Apache-2.0 or ISC or MIT    | github.com/rustls/rustls |
+| graviola             | TLS cryptography, pure Rust | Apache-2.0 or ISC or MIT-0 | github.com/ctz/graviola |
+| webpki-roots         | trusted certificates   | CDLA-Permissive-2.0         | github.com/rustls/webpki-roots |
 
 Links open `https://` + the site shown. The list names direct dependencies
 and the fonts and icons shipped in the binary; keep it in step with

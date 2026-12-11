@@ -10,9 +10,9 @@ The file's format is in [`docs/spec/settings.toml.md`](../spec/settings.toml.md)
 
 ## Scope
 
-This is groundwork: assetc reads the file and resolves each provider's
-settings; no feature uses them yet, and there is no CLI or GUI to edit them.
-The user writes the file by hand.
+assetc reads the file and resolves each provider's settings; there is no
+CLI or GUI to edit them, the user writes the file by hand. Used by
+[GenAI](genai.md).
 
 ## Location
 

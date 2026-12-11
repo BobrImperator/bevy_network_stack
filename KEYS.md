@@ -27,6 +27,15 @@ See [`docs/features/config.md`](docs/features/config.md).
 | `Escape`           | Close without saving; while naming a new target: cancel the name |
 | `Enter`            | While naming a new target: add it |
 
+## Generate Texture dialog
+
+See [`docs/features/genai.md`](docs/features/genai.md#texture).
+
+| Input                  | Action |
+|------------------------|--------|
+| `Ctrl+Enter` (`Cmd+Enter` on macOS) | Generate (when there is no problem) |
+| `Escape`               | Close; a request in flight is dropped |
+
 ## File browser
 
 See [`docs/features/gui.md`](docs/features/gui.md#file-browser) and
