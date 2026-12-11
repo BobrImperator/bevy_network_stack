@@ -172,7 +172,7 @@ conflicting color spaces.
 | `emissive`           | `[0, 0, 0]`, or `[1, 1, 1]` with an emissive map |
 | `emissive_strength`  | `1.0`                                       |
 | `height_mode`        | `"parallax"`                                |
-| `height_scale`       | `0.05`                                      |
+| `height_scale`       | `0.01`                                      |
 | `height_midlevel`    | `0.5`                                       |
 | `alpha_mode`         | `"mask"` with an opacity map, otherwise `"opaque"` |
 | `alpha_cutoff`       | `0.5`                                       |
@@ -279,7 +279,10 @@ Each row:
   shows the default. Hovering the label shows the key, e.g. `roughness`.
 - **Control**: shows the file's value, or the default (from
   [Defaults](#defaults), with the material's maps counted). Changing it sets
-  the key.
+  the key. So what is shown is what the preview and the build use: with an
+  opacity map and no `alpha_mode` set, **Mode** shows **Mask** (in
+  `TEXT_WEAK`) and its **Cutoff** row is shown; rows that depend on a mode
+  (Cutoff) follow the mode in effect, set or default.
 - **Reset** (`rotate-ccw`, tooltip `Reset to default`), only when the key is
   set: removes the key from the file.
 - **Help**: one line of `TEXT_WEAK` 12 px text under the row, wrapped.

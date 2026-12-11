@@ -32,7 +32,7 @@ Quality  [ auto  v ]
 Prompt
 +---------------------------------------------------------+
 | Albedo texture of [describe the subject]. Square image,  |
-| viewed straight on. A surface or material fills the      |
+| viewed straight on. [A surface or material fills the     |
 | whole image edge to edge as a seamless tileable texture… |
 +---------------------------------------------------------+
 problems                                [Cancel] [Generate]
@@ -45,11 +45,15 @@ problems                                [Cancel] [Generate]
   with the template:
 
   > Albedo texture of [describe the subject]. Square image, viewed straight
-  > on. A surface or material fills the whole image edge to edge as a
-  > seamless tileable texture, with no border or frame. An object that does
+  > on. [A surface or material fills the whole image edge to edge as a
+  > seamless tileable texture, with no border or frame.] An object that does
   > not cover the whole image is centered on a pure black background, and
   > everything around it is pure black. Flat even lighting, no shadows, no
   > highlights, no text, no watermark.
+
+  The seamless part is in brackets so it is easy to find and remove (for
+  an object, or a texture that need not tile); left in, it is sent as
+  written, brackets included.
 
   So a surface (rock, bark, tiles) comes back filling the square, and an
   object (a leaf, a sign) on black, the background the
@@ -236,6 +240,7 @@ its other PBR maps, each from the albedo, written by the same convention:
 | Occlusion (AO) | `<name>.ao.png` | grayscale |
 | Metallic | `<name>.m.png` | grayscale |
 | Opacity (alpha) | `<name>.a.png` | grayscale |
+| Emissive | `<name>.e.png` | RGB |
 
 `<name>` is the file name without its last extension (`rock.png` → `rock`).
 
@@ -247,11 +252,31 @@ material would pick it up) is **skipped**, as is one a request still
 running is generating. The rest are asked for first, in the
 [dialog look](gui.md#dialogs):
 
-- Title `Generate Material` (16 px), the message `Generates rock.n.png,
-  rock.r.png, … from rock.png: one request per map, sent at once.` plus
-  `Skipped, already there: rock.ao.png.` when some are (14 px,
-  `TEXT_WEAK`, wrapping), then the [model picker](#model-picker); buttons
-  **Cancel** and **Generate**. 560 px wide.
+```
+Generate Material
+From rock.png, one request per map, sent at once.
+[x] Normal      rock.n.png
+[x] Roughness   rock.r.png
+[ ] Height      rock.h.png        already there
+[x] Occlusion   rock.ao.png
+[x] Metallic    rock.m.png
+[ ] Opacity     rock.a.png
+[ ] Emissive    rock.e.png
+Model    [ … ]
+Quality  [ … ]
+problems                              [Cancel] [Generate]
+```
+
+- Title `Generate Material` (16 px), the message `From rock.png, one
+  request per map, sent at once.` (14 px, `TEXT_WEAK`), then one row per
+  map: a **checkbox** with the map's name, its file in `TEXT_WEAK`, and
+  `already there` (or `being generated`) for a skipped map, whose checkbox
+  is off and disabled. Every other map starts **checked except Opacity
+  and Emissive** (most materials have neither; an opacity map makes the
+  material [masked](materials.md#opacity), an emissive map makes it glow). Then the [model picker](#model-picker);
+  buttons **Cancel** and **Generate**. 560 px wide.
+- Only the checked maps are generated. With none checked, **Generate** is
+  disabled and the problem line says `Check a map to generate`.
 - Without a configured provider, or with a settings error, the problem
   shows in red (as the [Texture](#problems) problems word it) and
   **Generate** is disabled.
@@ -321,6 +346,12 @@ The maps' parts:
   empty background), gray only for semi-transparent parts such as thin
   fabric or glass, and anti-aliased edges. Where the albedo is an empty
   pure black background, output black.
+- **Emissive**: Emissive map: only the parts that give off light of their
+  own (lamps, screens, LEDs, glowing runes or crystals, lava, embers, neon,
+  fire) in the color they glow, brightest where they glow most; everything
+  else, which only reflects light, pure black. A surface with nothing that
+  glows is entirely pure black. Where the albedo is an empty pure black
+  background, output black.
 
 ### Results
 
@@ -328,9 +359,9 @@ Each answer is processed on its own as it arrives:
 
 1. Decoded (any format the provider answers in), then resized back to the albedo's **original** size (before
    any upload downscale) with Catmull-Rom.
-2. Every map but the normal map is converted to **grayscale**
-   (Rec. 709 luma) and written as a single-channel PNG; the normal map is
-   written as RGB.
+2. Every map but the normal and emissive maps is converted to
+   **grayscale** (Rec. 709 luma) and written as a single-channel PNG; the
+   normal and emissive maps are written as RGB.
 3. Written to `<name>.<suffix>.png` (failing if the file appeared
    meanwhile).
 
@@ -342,7 +373,7 @@ the Input tree is marked as a [build error](gui.md#build-marks) (name in
 session, until the file is deleted or a build replaces the marks.
 
 When every request of the material has ended the status bar shows
-`Generated 6 maps of rock.png` or `Generated 4 maps of rock.png, 2 failed:
+`Generated 5 maps of rock.png` or `Generated 4 maps of rock.png, 2 failed:
 normal, height` (`Generate Material failed: <reason>` when the albedo could
 not be read). The maps are not added to an `.amat`: by name they already
 fill a material named `<name>`.

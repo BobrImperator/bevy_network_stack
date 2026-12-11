@@ -33,7 +33,7 @@ defaults. Unknown keys are rejected; `[[structs]]` and `[values]` hold
 | `emissive`           | array of 3 floats  | each `0..=1`, linear RGB         | `[0, 0, 0]`, or `[1, 1, 1]` with a map |
 | `emissive_strength`  | float              | `>= 0`                          | `1.0`                      |
 | `height_mode`        | string             | `"parallax"`, `"displacement"`  | `"parallax"`               |
-| `height_scale`       | float              | `>= 0`                          | `0.05`                     |
+| `height_scale`       | float              | `>= 0`                          | `0.01`                     |
 | `height_midlevel`    | float              | `0..=1`                         | `0.5`                      |
 | `alpha_mode`         | string             | `"opaque"`, `"mask"`, `"blend"` | `"mask"` with an opacity map, else `"opaque"` |
 | `alpha_cutoff`       | float              | `0..=1`, used by `"mask"`       | `0.5`                      |
