@@ -362,8 +362,8 @@ the canvas 3D view (orbit, zoom and reset as in
   8 px from the edges, one line each. A file that cannot be read shows the default material.
 - **Toolbar** (see [`canvas.md`](canvas.md#toolbar)): the shape group
   (Box, Sphere, Cylinder, Torus; Sphere by default, remembered for all
-  materials during the session, apart from the image 3D view's shape) and
-  the color vision group.
+  materials during the session, apart from the image 3D view's shape), the
+  **Motion** group and the color vision group.
 - **Lighting**: a [file picker](gui.md#file-pickers) on a `BG_BAR` card (6 px corners) in the canvas'
   bottom-right corner, 8 px from the edges, labeled with the current choice: **Studio** (the default light of
   the 3D view) or any HDR environment map (`*.exr`) in `input`, by input
@@ -371,7 +371,14 @@ the canvas 3D view (orbit, zoom and reset as in
   not shown while the file cannot be read. An environment map lights the shape and shows as the
   background, as in [`hdr.md`](hdr.md#preview-and-inspector). The choice is
   kept for the session.
-- The shape turns slowly about its vertical axis, as images do in 3D.
+- The shape turns slowly about its vertical axis, as images do in 3D, while
+  **Rotate** is on. Rotate (`rotate-3d`, tooltip `Rotate`) is the one
+  toggle of the toolbar's **Motion** group, after the shape group, on by
+  default. Turning it off stops the shape where it is, at its current
+  angle; turning it on again goes on from there. The choice is kept for the
+  session and shared by every material preview (`.amat` and
+  [custom materials](custom-materials.md#preview)); images and environment
+  maps keep rotating.
 
 ## Keybindings
 

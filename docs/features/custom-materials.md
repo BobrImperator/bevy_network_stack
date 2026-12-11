@@ -405,8 +405,8 @@ water/lake.acmat -> water/lake.acmat.bin (custom material: water, 3 textures)
 ## Preview
 
 - **With a `fragment` stage**: the canvas shows the material on the
-  [preview shape](materials.md#3d-preview) (the shape and color vision
-  toolbar, rotation and 3D controls), drawn with the shader's fragment
+  [preview shape](materials.md#3d-preview) (the shape, Motion and color
+  vision toolbar, rotation and 3D controls), drawn with the shader's fragment
   SPIR-V, the edited params (before saving) and the saved textures.
   - The stage is turned into WGSL with naga, its resources found by name and
     moved to the preview material's own bindings; its numbers do not matter.
