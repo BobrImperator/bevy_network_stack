@@ -14,6 +14,9 @@ use crate::noise::{self, Modifier};
 pub struct Amod {
     /// `[mesh]`: meshoptimizer settings of a glTF model.
     pub mesh: MeshPatch,
+    /// `[materials]`: materials from the input in place of a glTF model's own, see
+    /// docs/features/models.md#assigned-materials.
+    pub materials: Materials,
     /// `[properties]`: a glTF model's properties, see docs/features/properties.md.
     pub properties: Properties,
     /// `[[locators]]`: a glTF model's locators, see docs/features/locators.md.
@@ -126,12 +129,64 @@ pub fn free_locator_name(locators: &[Locator]) -> String {
 #[serde(default, deny_unknown_fields)]
 struct Tables {
     mesh: MeshPatch,
+    materials: Materials,
     locators: Vec<Locator>,
+}
+
+/// `[materials]` of a glTF model's sidecar; paths relative to the model's folder.
+#[derive(Debug, Default, Clone, PartialEq, Eq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Materials {
+    /// For the triangle primitives without a material.
+    pub none: Option<String>,
+    /// By the model material's build name.
+    pub replace: std::collections::BTreeMap<String, String>,
+}
+
+impl Materials {
+    pub fn is_empty(&self) -> bool {
+        self.none.is_none() && self.replace.is_empty()
+    }
+
+    /// The written form, see docs/spec/amod.md#written-form.
+    fn to_toml(&self, out: &mut String) {
+        if self.is_empty() {
+            return;
+        }
+        out.push_str("\n[materials]\n");
+        if let Some(none) = &self.none {
+            *out += &format!("none = {}\n", toml::Value::from(none.as_str()));
+        }
+        if !self.replace.is_empty() {
+            out.push_str("\n[materials.replace]\n");
+            for (name, path) in &self.replace {
+                *out += &format!(
+                    "{} = {}\n",
+                    toml_key(name),
+                    toml::Value::from(path.as_str())
+                );
+            }
+        }
+    }
+}
+
+/// `name` as a TOML key: bare when it can be, else quoted.
+fn toml_key(name: &str) -> String {
+    let bare = !name.is_empty()
+        && name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-');
+    if bare {
+        name.to_owned()
+    } else {
+        toml::Value::from(name).to_string()
+    }
 }
 
 impl Amod {
     pub fn is_empty(&self) -> bool {
         self.mesh.is_empty()
+            && self.materials.is_empty()
             && self.properties.is_empty()
             && self.locators.is_empty()
             && self.shapes.is_empty()
@@ -190,7 +245,11 @@ impl Amod {
             .unwrap_or_default();
         let structs = crate::structs::take_toml_attachments(&mut table, "structs")?;
         let values = crate::structs::take_toml_values(&mut table)?;
-        let Tables { mesh, locators } = toml::Value::Table(table)
+        let Tables {
+            mesh,
+            materials,
+            locators,
+        } = toml::Value::Table(table)
             .try_into()
             .map_err(|e: toml::de::Error| e.message().to_owned())?;
         for (i, locator) in locators.iter().enumerate() {
@@ -231,6 +290,7 @@ impl Amod {
         }
         Ok(Self {
             mesh,
+            materials,
             properties,
             locators,
             shapes,
@@ -252,6 +312,7 @@ impl Amod {
             out += "[mesh]\n";
             out += &self.mesh.to_toml();
         }
+        self.materials.to_toml(&mut out);
         enrich::write_properties("properties", &self.properties, &mut out);
         for locator in &self.locators {
             let floats = |values: &[f32]| {
@@ -356,6 +417,16 @@ pub fn write(file: &Path, amod: &Amod) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn assigned_materials_round_trip() {
+        let text = "[materials]\nnone = \"a.amat\"\n\n[materials.replace]\n\"My Mat\" = \"b.amat\"\nSteel = \"../c.amat\"\n";
+        let amod = Amod::parse(text).unwrap();
+        assert_eq!(amod.materials.none.as_deref(), Some("a.amat"));
+        assert_eq!(amod.materials.replace["My Mat"], "b.amat");
+        assert_eq!(amod.to_toml(), text);
+        assert!(Amod::parse("[materials]\nother = 1\n").is_err());
+    }
 
     #[test]
     fn written_form_round_trips() {

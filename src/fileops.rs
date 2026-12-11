@@ -1138,7 +1138,7 @@ mod tests {
         put("models/tex/a b.png", "");
         put(
             "models/a.gltf.amod",
-            "[[structs]]\nschema = \"../game.aschema\"\ntype = \"T\"\n\n[[locators]]\nname = \"hand\"\npreview = \"models/b.gltf\"\n",
+            "[materials]\nnone = \"../mats/lake.amat\"\n\n[[structs]]\nschema = \"../game.aschema\"\ntype = \"T\"\n\n[[locators]]\nname = \"hand\"\npreview = \"models/b.gltf\"\n",
         );
         fs::write(
             root.join("assetc.toml"),
@@ -1184,6 +1184,8 @@ mod tests {
         );
         assert!(read("deep/er/a.gltf.amod").contains("schema = \"../../game.aschema\""));
         assert!(read("deep/er/a.gltf.amod").contains("preview = \"models/b.gltf\""));
+        // Its assigned material, moved before it, is beside it now.
+        assert!(read("deep/er/a.gltf.amod").contains("none = \"lake.amat\""));
         assert_eq!(
             fs::read_to_string(root.join("assetc.toml")).unwrap(),
             "[[locators.presets]]\nfrom = \"deep/er/a.gltf\" # the hero\nmatch = [\"models/*\"]\n"

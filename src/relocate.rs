@@ -41,6 +41,8 @@ enum Ext {
     CustomMaterial,
     Material,
     Mipmap,
+    /// `.amod` sidecars; see docs/spec/amod.md#materials.
+    Sidecar,
     Other,
 }
 
@@ -58,7 +60,8 @@ impl Format {
             "acmat" => (Self::Source(Ext::CustomMaterial), false),
             "amat" => (Self::Source(Ext::Material), false),
             "amipmap" => (Self::Source(Ext::Mipmap), false),
-            "amod" | "agradient" | "apalette" | "anoise" => (Self::Source(Ext::Other), false),
+            "amod" => (Self::Source(Ext::Sidecar), false),
+            "agradient" | "apalette" | "anoise" => (Self::Source(Ext::Other), false),
             "gltf" => (Self::Gltf, true),
             _ => return None,
         })
@@ -80,6 +83,9 @@ impl Format {
             ) => true,
             (Self::Source(Ext::Material), ["textures", _]) => true,
             (Self::Source(Ext::Mipmap), ["files", _]) => true,
+            (Self::Source(Ext::Sidecar), ["materials", "none"] | ["materials", "replace", _]) => {
+                true
+            }
             (Self::Gltf, ["buffers" | "images", "uri"]) => true,
             _ => false,
         }

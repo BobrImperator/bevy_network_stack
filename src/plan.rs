@@ -449,7 +449,30 @@ pub fn plan(input: &Path, config: &config::Config) -> Result<Plan, Error> {
                     ..sidecar
                 };
                 let collider = crate::acollider::read(file)?;
-                Ok((model::outputs(&data)?, options, (sidecar, collider)))
+                // See docs/features/models.md#assigned-materials.
+                let dir = split_dir(&rel).0;
+                let assigned = sidecar.materials.none.iter().map(|p| ("none", p)).chain(
+                    sidecar
+                        .materials
+                        .replace
+                        .iter()
+                        .map(|(name, p)| (name.as_str(), p)),
+                );
+                for (key, path) in assigned {
+                    let found = resolve(dir, path).filter(|r| {
+                        r.ends_with(material::SOURCE_SUFFIX) && input.join(r).is_file()
+                    });
+                    if found.is_none() {
+                        return Err(format!(
+                            "[materials] {key} = {path:?} is not a material (.amat) in input"
+                        ));
+                    }
+                }
+                Ok((
+                    model::outputs(&data, &sidecar.materials)?,
+                    options,
+                    (sidecar, collider),
+                ))
             }) {
                 Ok((outputs, options, sidecars)) => {
                     model_assets(&mut plan, &rel, &outputs, options, sidecars)

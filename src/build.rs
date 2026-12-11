@@ -856,6 +856,7 @@ fn compile_model(
 ) -> Result<String, String> {
     let p = strip_extension(source);
     let model = crate::model::compile(&input.join(source), p, options, sidecar)?;
+    warnings.extend(model.warnings.iter().cloned());
     // Attached structs; see docs/features/structs.md#build.
     let scopes = [crate::structs::Scope {
         scope: crate::structs::ASSET,
@@ -2133,6 +2134,34 @@ mod tests {
             messages
                 .contains(&"a.png has custom mipmaps, which an opacity map cannot be packed into"),
             "{messages:?}"
+        );
+    }
+
+    #[test]
+    fn models_use_assigned_materials() {
+        let dir = tempfile::tempdir().unwrap();
+        let (input, output) = (dir.path().join("assets"), dir.path().join("build"));
+        fs::create_dir_all(input.join("props")).unwrap();
+        fs::create_dir_all(input.join("materials")).unwrap();
+        let model = input.join("props/tri.gltf");
+        fs::write(&model, crate::model::tests::static_triangle()).unwrap();
+        fs::write(input.join("materials/steel.amat"), "roughness = 0.2\n").unwrap();
+        let sidecar = input.join("props/tri.gltf.amod");
+        fs::write(
+            &sidecar,
+            "[materials.replace]\nPaint = \"../materials/steel.amat\"\n",
+        )
+        .unwrap();
+        let outcome = run(&input, &output, &rgba()).unwrap();
+        assert!(outcome.failures.is_empty(), "{:?}", outcome.failures);
+        assert!(output.join("materials/steel.amat.bin").is_file());
+        assert!(!output.join("props/tri/Paint.amat.bin").exists());
+
+        fs::write(&sidecar, "[materials]\nnone = \"missing.amat\"\n").unwrap();
+        let outcome = run(&input, &output, &rgba()).unwrap();
+        assert_eq!(
+            outcome.failures[0].message,
+            "[materials] none = \"missing.amat\" is not a material (.amat) in input"
         );
     }
 

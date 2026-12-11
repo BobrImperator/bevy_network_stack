@@ -419,8 +419,12 @@ fn is_triangles(primitive: &Primitive<'_>) -> bool {
 /// The assets a model compiles to, from its JSON alone; see docs/features/models.md#build.
 #[derive(Debug, PartialEq)]
 pub struct Outputs {
-    /// Used materials in first-use order: glTF index and name.
+    /// Used materials the model compiles itself, in first-use order: glTF index and name.
+    /// Assigned ones are not among them; see docs/features/models.md#assigned-materials.
     pub materials: Vec<(usize, String)>,
+    /// Every material slot in first-use order: a glTF material index, or `None` for the
+    /// primitives without one when a material is assigned to them.
+    pub slots: Vec<Option<usize>>,
     /// Images used as base color, normal or emissive textures: index, name, color space.
     pub images: Vec<(usize, String, ColorSpace)>,
     /// Names of the used materials that get an ORM texture.
@@ -429,17 +433,18 @@ pub struct Outputs {
     pub animation: bool,
 }
 
-pub fn outputs(data: &[u8]) -> Result<Outputs, String> {
-    analyze(&parse(data)?.document)
+pub fn outputs(data: &[u8], assigned: &crate::amod::Materials) -> Result<Outputs, String> {
+    analyze(&parse(data)?.document, assigned)
 }
 
-fn analyze(document: &Document) -> Result<Outputs, String> {
+fn analyze(document: &Document, assigned: &crate::amod::Materials) -> Result<Outputs, String> {
     let names: Vec<_> = document.materials().map(|m| m.name()).collect();
     let material_names = leaves(&names, "material");
     let names: Vec<_> = document.images().map(|i| i.name()).collect();
     let image_names = leaves(&names, "image");
     let instances = instances(document);
     let mut used = Vec::new();
+    let mut slots = Vec::new();
     let mut triangles = false;
     for instance in &instances {
         for primitive in instance
@@ -452,8 +457,13 @@ fn analyze(document: &Document) -> Result<Outputs, String> {
                 continue;
             }
             triangles = true;
-            if let Some(i) = primitive.material().index()
+            let material = primitive.material().index();
+            if (material.is_some() || assigned.none.is_some()) && !slots.contains(&material) {
+                slots.push(material);
+            }
+            if let Some(i) = material
                 && !used.contains(&i)
+                && !assigned.replace.contains_key(&material_names[i])
             {
                 used.push(i);
             }
@@ -491,6 +501,7 @@ fn analyze(document: &Document) -> Result<Outputs, String> {
             .iter()
             .map(|&i| (i, material_names[i].clone()))
             .collect(),
+        slots,
         images,
         orm,
         animation: instances.iter().any(|i| i.skinned) && document.animations().len() > 0,
@@ -519,6 +530,8 @@ pub struct Compiled {
     )>,
     /// For build output.
     pub detail: String,
+    /// Problems that do not fail the model; see docs/features/build.md#cli.
+    pub warnings: Vec<String>,
 }
 
 /// Bytes of a buffer or image URI: a data URI or a file next to the model.
@@ -573,7 +586,7 @@ struct Part {
 fn read_parts(
     document: &Document,
     read: &Read<'_>,
-    slots: &HashMap<usize, u32>,
+    slots: &HashMap<Option<usize>, u32>,
 ) -> Result<(Vec<Part>, bool), String> {
     let instances = instances(document);
     let skinned = instances.iter().any(|i| i.skinned);
@@ -595,7 +608,7 @@ fn read_parts(
                 primitive: amesh::Primitive {
                     vertices,
                     indices,
-                    material: material.and_then(|i| slots.get(&i).copied()),
+                    material: slots.get(&material).copied(),
                     regions: Vec::new(),
                     colors: Vec::new(),
                     uvs: Vec::new(),
@@ -860,17 +873,58 @@ pub fn compile(
 ) -> Result<Compiled, String> {
     let (gltf, buffers) = load(file)?;
     let document = &gltf.document;
-    let outputs = analyze(document)?;
+    let outputs = analyze(document, &sidecar.materials)?;
     let dir = file.parent().unwrap_or(Path::new("."));
     let read = |buffer: gltf::Buffer<'_>| buffers.get(buffer.index()).map(Vec::as_slice);
 
-    // Geometry.
-    let slots: HashMap<usize, u32> = outputs
+    // Material slots, own or assigned; see docs/features/models.md#assigned-materials.
+    let names = leaves(
+        &document.materials().map(|m| m.name()).collect::<Vec<_>>(),
+        "material",
+    );
+    let model_dir = crate::plan::split_dir(asset_path).0;
+    let assigned_id = |key: &str, path: &str| {
+        crate::plan::resolve(model_dir, path)
+            .filter(|rel| rel.ends_with(crate::material::SOURCE_SUFFIX))
+            .map(|rel| {
+                let asset = format!("{}.amat.bin", crate::build::strip_extension(&rel));
+                fnv1a64(asset.as_bytes())
+            })
+            .ok_or_else(|| {
+                format!("[materials] {key} = {path:?} is not a material (.amat) in input")
+            })
+    };
+    let mut material_ids: Vec<u64> = Vec::new();
+    let mut slots: HashMap<Option<usize>, u32> = HashMap::new();
+    for key in &outputs.slots {
+        let id = match key {
+            Some(i) => match sidecar.materials.replace.get(&names[*i]) {
+                Some(path) => assigned_id(&names[*i], path)?,
+                None => fnv1a64(format!("{asset_path}/{}.amat.bin", names[*i]).as_bytes()),
+            },
+            None => assigned_id(
+                "none",
+                sidecar.materials.none.as_deref().unwrap_or_default(),
+            )?,
+        };
+        let slot = match material_ids.iter().position(|x| *x == id) {
+            Some(slot) => slot,
+            None => {
+                material_ids.push(id);
+                material_ids.len() - 1
+            }
+        };
+        slots.insert(*key, slot as u32);
+    }
+    let warnings: Vec<String> = sidecar
         .materials
-        .iter()
-        .enumerate()
-        .map(|(slot, (i, _))| (*i, slot as u32))
+        .replace
+        .keys()
+        .filter(|name| !names.contains(name))
+        .map(|name| format!("[materials] {name}: no material by that name in the model"))
         .collect();
+
+    // Geometry.
     let (mut parts, tangents) = read_parts(document, &read, &slots)?;
     let skinned = parts.iter().any(|p| p.skinned);
     let skeleton = skinned
@@ -1011,11 +1065,6 @@ pub fn compile(
             })
             .collect(),
     };
-    let material_ids: Vec<u64> = outputs
-        .materials
-        .iter()
-        .map(|(_, name)| fnv1a64(format!("{asset_path}/{name}.amat.bin").as_bytes()))
-        .collect();
     let (mesh, summary) = amesh::encode(
         &primitives,
         &material_ids,
@@ -1165,6 +1214,7 @@ pub fn compile(
         color_textures,
         paint_textures,
         detail: detail.join(", "),
+        warnings,
     })
 }
 
@@ -1456,7 +1506,7 @@ fn clips(document: &Document, read: &Read<'_>) -> Result<Vec<aanim::Clip>, Strin
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     const FOX: &[u8] = include_bytes!("../samples/Fox.glb");
@@ -1512,7 +1562,7 @@ mod tests {
     }
 
     /// One triangle without normals, under a node moved by +10 on X, with a named material.
-    fn static_triangle() -> String {
+    pub(crate) fn static_triangle() -> String {
         let floats: Vec<u8> = [0.0f32, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0]
             .iter()
             .flat_map(|f| f.to_le_bytes())
@@ -1701,7 +1751,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("tri.gltf");
         std::fs::write(&file, static_triangle()).unwrap();
-        let outputs = outputs(&std::fs::read(&file).unwrap()).unwrap();
+        let outputs = outputs(&std::fs::read(&file).unwrap(), &Default::default()).unwrap();
         // Only used materials.
         assert_eq!(outputs.materials, [(0, "Paint".to_owned())]);
         assert!(!outputs.animation);
@@ -1733,6 +1783,61 @@ mod tests {
             compiled
                 .detail
                 .starts_with("3 vertices, 1 triangle, 1 submesh, 1 meshlet")
+        );
+    }
+
+    #[test]
+    fn assigned_materials_replace_the_models_own() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("tri.gltf");
+        std::fs::write(&file, static_triangle()).unwrap();
+        let options = amesh::MeshOptions::default();
+        let mut sidecar = crate::amod::Amod::default();
+        sidecar
+            .materials
+            .replace
+            .insert("Paint".into(), "../materials/steel.amat".into());
+        sidecar
+            .materials
+            .replace
+            .insert("Gone".into(), "steel.amat".into());
+        let outputs = outputs(&std::fs::read(&file).unwrap(), &sidecar.materials).unwrap();
+        assert!(outputs.materials.is_empty());
+        let compiled = compile(&file, "props/tri", &options, &sidecar).unwrap();
+        assert!(compiled.materials.is_empty());
+        assert!(
+            compiled.detail.contains("0 materials"),
+            "{}",
+            compiled.detail
+        );
+        let reader = crate::chunks::Reader::parse(&compiled.mesh, "AMESH").unwrap();
+        assert_eq!(
+            reader.require("MATERIAL").unwrap(),
+            fnv1a64(b"materials/steel.amat.bin").to_le_bytes()
+        );
+        assert_eq!(
+            compiled.warnings,
+            ["[materials] Gone: no material by that name in the model"]
+        );
+
+        // Primitives without a material get `none`, or none.
+        let bare = static_triangle().replace(r#", "material": 0"#, "");
+        std::fs::write(&file, bare).unwrap();
+        let plain = compile(&file, "props/tri", &options, &Default::default()).unwrap();
+        let reader = crate::chunks::Reader::parse(&plain.mesh, "AMESH").unwrap();
+        assert!(reader.require("MATERIAL").unwrap().is_empty());
+        let none = crate::amod::Amod {
+            materials: crate::amod::Materials {
+                none: Some("plastic.amat".into()),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let assigned = compile(&file, "props/tri", &options, &none).unwrap();
+        let reader = crate::chunks::Reader::parse(&assigned.mesh, "AMESH").unwrap();
+        assert_eq!(
+            reader.require("MATERIAL").unwrap(),
+            fnv1a64(b"props/plastic.amat.bin").to_le_bytes()
         );
     }
 
