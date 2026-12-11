@@ -211,6 +211,8 @@ the status bar:
   is marked with its model.
 - Selection, hover and rename look as usual; while renaming, the name is
   not colored.
+- [GenAI](genai.md#results) marks a map it could not generate the same
+  way, as an error.
 - Marks are replaced when the next build finishes and cleared when
   `assetc.toml` is saved from the Config dialog. A rescan keeps them (an entry renamed or deleted
   since loses its mark).

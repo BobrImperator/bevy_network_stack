@@ -27,7 +27,7 @@ Right-clicking an Input row, or the empty area below the last row (the
 | New Data ▸ Instance  | as New Folder, see [`instances.md`](instances.md#creating) | always |
 | New Data ▸ Tree      | as New Folder, see [`trees.md`](trees.md#creating) | always |
 | GenAI ▸ Texture…     | as New Folder, see [`genai.md`](genai.md#texture) | always |
-| GenAI ▸ Material     | disabled placeholder, see [`genai.md`](genai.md#material) | always |
+| GenAI ▸ Material…    | the right-clicked image, see [`genai.md`](genai.md#material) | always (enabled on one image) |
 | Copy                 | the row, or every selected row when it is one of them | rows |
 | Paste                | inside the folder, or the file's folder; see [Paste](#paste) | something copied |
 | Rename               | the row                                   | rows               |
