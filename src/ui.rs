@@ -59,6 +59,7 @@ mod make_atlas;
 mod make_material;
 mod material_edit;
 mod mipmaps;
+mod model_materials;
 mod pack_view;
 mod picker;
 mod schema;
@@ -1088,6 +1089,7 @@ fn shell(
     preview3d.environment = false;
     preview3d.colors = false;
     preview3d.model = None;
+    preview3d.model_materials = None;
     preview3d.compiled_shown = false;
     preview3d.attachments.clear();
     preview3d.material = None;
@@ -1542,7 +1544,13 @@ struct Inspector {
 }
 
 /// A model's sidecar, project mesh settings and inherited locators, see [`Prepared::mesh`].
-type PreparedMesh = (Amod, MeshOptions, Vec<Inherited>, HeldLocators);
+type PreparedMesh = (
+    Amod,
+    MeshOptions,
+    Vec<Inherited>,
+    HeldLocators,
+    model_materials::Choices,
+);
 
 /// The part of an [`Inspected`] made off the UI thread.
 struct Prepared {
@@ -1742,7 +1750,12 @@ fn prepare(
                 presets: project.config.locators.clone(),
                 models: HashMap::new(),
             };
-            Ok((amod, settings.options(&rel), inherited, held))
+            // See docs/features/models.md#parameters-tab.
+            let choices = project
+                .input_dir()
+                .map(|input| model_materials::Choices::list(&input, &selection.path))
+                .unwrap_or_default();
+            Ok((amod, settings.options(&rel), inherited, held, choices))
         });
     // Images carry modifiers in their sidecar; see docs/features/textures.md#modifiers.
     let sidecar = (selection.location == Location::Input && build::is_image(&selection.path))
@@ -1971,31 +1984,36 @@ fn inspected(
         })
     });
     let mesh = prepared.mesh.map(|parsed| {
-        parsed.map(|(amod, project, inherited, held)| match kept_mesh {
-            Some(edit) if edit.saved == amod => MeshEdit {
-                project,
-                inherited,
-                held,
-                ..edit
+        parsed.map(
+            |(amod, project, inherited, held, choices)| match kept_mesh {
+                Some(edit) if edit.saved == amod => MeshEdit {
+                    project,
+                    inherited,
+                    held,
+                    choices,
+                    ..edit
+                },
+                _ => MeshEdit {
+                    edit: amod.clone(),
+                    saved: amod,
+                    project,
+                    locator: None,
+                    shape: None,
+                    region: None,
+                    path: None,
+                    point: None,
+                    event: None,
+                    color: None,
+                    color_end: 0,
+                    color_cards: Vec::new(),
+                    paint: None,
+                    inherited,
+                    held,
+                    choices,
+                    looks: Default::default(),
+                },
             },
-            _ => MeshEdit {
-                edit: amod.clone(),
-                saved: amod,
-                project,
-                locator: None,
-                shape: None,
-                region: None,
-                path: None,
-                point: None,
-                event: None,
-                color: None,
-                color_end: 0,
-                color_cards: Vec::new(),
-                paint: None,
-                inherited,
-                held,
-            },
-        })
+        )
     });
     let gradient = prepared.gradient.map(|parsed| {
         parsed.map(|g| match kept_gradient {
@@ -4527,6 +4545,10 @@ struct MeshEdit {
     inherited: Vec<Inherited>,
     /// The locators of the models shown at its locators.
     held: HeldLocators,
+    /// The Materials section's choices and what the 3D view draws for them; see
+    /// docs/features/models.md#parameters-tab.
+    choices: model_materials::Choices,
+    looks: model_materials::Looks,
 }
 
 /// The locators of models shown at locators, by input-relative path, each read when first
@@ -4677,6 +4699,8 @@ fn patch_bool(ui: &mut Ui, label: &str, hint: &str, value: &mut Option<bool>, pr
 /// docs/features/models.md#parameters-tab.
 fn mesh_tab(ui: &mut Ui, inspected: &mut Inspected) -> Option<Amod> {
     let name = inspected.inspection.name.clone();
+    let path = inspected.path.clone();
+    let geometry = inspected.geometry.as_ref();
     let edit = match &mut inspected.mesh {
         Some(Ok(edit)) => edit,
         Some(Err(e)) => {
@@ -4859,6 +4883,14 @@ fn mesh_tab(ui: &mut Ui, inspected: &mut Inspected) -> Option<Amod> {
                         patch_bool(ui, "Prune", "Remove small, disconnected pieces while simplifying, when they are too small to matter.", &mut mesh.lod_prune, project.lod_prune);
                     },
                 );
+                model_materials::section(
+                    ui,
+                    &path,
+                    &mut edit.edit.materials,
+                    geometry,
+                    &edit.choices,
+                );
+                let mesh = &mut edit.edit.mesh;
                 ui.weak(if mesh.is_empty() {
                     "Project settings (assetc.toml)".to_owned()
                 } else {
@@ -7490,6 +7522,12 @@ fn canvas_model(
         Some(Ok(edit)) => Some(edit),
         _ => None,
     };
+    // Assigned materials and the gradient tint; see docs/features/models.md#preview.
+    let tint = model_materials::tint(ui.ctx(), &inspected.path);
+    preview.model_materials = edit.as_mut().and_then(|edit| {
+        edit.looks
+            .get(&inspected.path, geometry, &edit.edit.materials, tint)
+    });
     // Transforms are relative to joints at rest; see docs/features/locators.md#animations.
     let locked = preview.animation.is_some();
     if locked {

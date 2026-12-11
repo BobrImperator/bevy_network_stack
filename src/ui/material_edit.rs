@@ -99,7 +99,7 @@ fn is_image(path: &Path) -> bool {
 
 /// The files of `dir` filling material `name`'s slots by name: `<name>.<ext>` and
 /// `<name>.<suffix>.<ext>`; see docs/features/materials.md#finding-materials.
-fn convention(dir: &Path, name: &str) -> BTreeMap<Slot, String> {
+pub(super) fn convention(dir: &Path, name: &str) -> BTreeMap<Slot, String> {
     let mut slots = BTreeMap::new();
     let Ok(entries) = std::fs::read_dir(dir) else {
         return slots;
@@ -154,7 +154,7 @@ fn walk(dir: &Path, out: &mut Vec<PathBuf>) {
 }
 
 /// The slots' textures as the build would use them; what cannot be used goes to `problems`.
-fn textures(
+pub(super) fn textures(
     dir: &Path,
     source: &Source,
     convention: &BTreeMap<Slot, String>,

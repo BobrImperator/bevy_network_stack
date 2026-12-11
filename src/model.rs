@@ -534,6 +534,35 @@ pub struct Compiled {
     pub warnings: Vec<String>,
 }
 
+/// Each material's base color texture, decoded, by build name; materials without one are left
+/// out. For the preview's gradient tint, see docs/features/models.md#preview.
+pub fn base_color_images(file: &Path) -> Result<HashMap<String, crate::imagefile::Image>, String> {
+    let (gltf, buffers) = load(file)?;
+    let document = &gltf.document;
+    let dir = file.parent().unwrap_or(Path::new("."));
+    let names = leaves(
+        &document.materials().map(|m| m.name()).collect::<Vec<_>>(),
+        "material",
+    );
+    let mut out = HashMap::new();
+    for (material, name) in document.materials().zip(names) {
+        let Some(info) = material.pbr_metallic_roughness().base_color_texture() else {
+            continue;
+        };
+        let bytes = match info.texture().source().source() {
+            gltf::image::Source::View { view, .. } => buffers
+                .get(view.buffer().index())
+                .and_then(|b| b.get(view.offset()..view.offset() + view.length()))
+                .ok_or("image view out of range")?
+                .to_vec(),
+            gltf::image::Source::Uri { uri, .. } => load_uri(uri, dir)?,
+        };
+        let (rgba, _) = crate::imagefile::decode(&bytes, "")?;
+        out.insert(name, rgba);
+    }
+    Ok(out)
+}
+
 /// Bytes of a buffer or image URI: a data URI or a file next to the model.
 fn load_uri(uri: &str, dir: &Path) -> Result<Vec<u8>, String> {
     if let Some(rest) = uri.strip_prefix("data:") {

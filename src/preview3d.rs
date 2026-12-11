@@ -62,6 +62,7 @@ impl Plugin for Preview3dPlugin {
                         sync_material,
                         crate::preview_custom::sync_custom,
                         sync_model,
+                        sync_model_materials,
                         sync_playback,
                         sync_vision,
                     )
@@ -319,6 +320,9 @@ pub struct Preview3d {
     pub custom_error: Option<String>,
     /// The shape materials are shown on; `None` is a sphere.
     pub material_shape: Option<Shape>,
+    /// The shown model's assigned materials and gradient tint, drawn instead of its own; see
+    /// docs/features/models.md#preview.
+    pub model_materials: Option<std::sync::Arc<ModelMaterials>>,
     /// Material previews hold the shape still (Rotate off); see
     /// docs/features/materials.md#3d-preview.
     pub material_still: bool,
@@ -697,6 +701,27 @@ pub struct MaterialTextures {
     pub orm: Option<crate::texture::Image>,
     pub emissive: Option<crate::texture::Image>,
     pub depth: Option<crate::texture::Image>,
+}
+
+/// What the shown model's primitives are drawn with instead of their own materials.
+#[derive(Default)]
+pub struct ModelMaterials {
+    /// Changes whenever the wants do.
+    pub generation: u64,
+    pub wants: Vec<ModelMaterialWant>,
+}
+
+pub struct ModelMaterialWant {
+    /// glTF mesh and primitive indices.
+    pub primitives: Vec<(u32, u32)>,
+    pub look: ModelLook,
+}
+
+pub enum ModelLook {
+    /// A material of the input: its values and textures (base color already tinted).
+    Assigned(Box<(crate::material::Material, MaterialTextures)>),
+    /// The model's own material with this base color texture (sRGB) instead of its own.
+    Tinted(crate::texture::Image),
 }
 
 /// Six square RGBA8 sRGB faces in cube layer order (+X, −X, +Y, −Y, +Z, −Z), concatenated.
@@ -1169,22 +1194,146 @@ fn sync_material(
         return;
     }
     if let Some(mut m) = materials.get_mut(&edited) {
-        let [r, g, b, alpha] = a.base_color;
-        let [er, eg, eb] = a.emissive.map(|c| c * a.emissive_strength);
-        m.base_color = Color::linear_rgba(r, g, b, alpha);
-        m.metallic = a.metallic;
-        m.perceptual_roughness = a.roughness;
-        m.emissive = LinearRgba::rgb(er, eg, eb);
-        m.parallax_depth_scale = a.height_scale;
-        m.alpha_mode = match a.alpha_mode {
-            crate::material::AlphaMode::Opaque => AlphaMode::Opaque,
-            crate::material::AlphaMode::Mask => AlphaMode::Mask(a.alpha_cutoff),
-            crate::material::AlphaMode::Blend => AlphaMode::Blend,
-        };
-        m.double_sided = a.double_sided;
-        m.cull_mode = (!a.double_sided).then_some(bevy::render::render_resource::Face::Back);
+        apply_values(&mut m, &a);
     }
     *shown = Some(a);
+}
+
+/// Sets `m`'s values (not textures) to `a`'s; see docs/features/materials.md#3d-preview.
+fn apply_values(m: &mut StandardMaterial, a: &crate::material::Material) {
+    let [r, g, b, alpha] = a.base_color;
+    let [er, eg, eb] = a.emissive.map(|c| c * a.emissive_strength);
+    m.base_color = Color::linear_rgba(r, g, b, alpha);
+    m.metallic = a.metallic;
+    m.perceptual_roughness = a.roughness;
+    m.emissive = LinearRgba::rgb(er, eg, eb);
+    m.parallax_depth_scale = a.height_scale;
+    m.alpha_mode = match a.alpha_mode {
+        crate::material::AlphaMode::Opaque => AlphaMode::Opaque,
+        crate::material::AlphaMode::Mask => AlphaMode::Mask(a.alpha_cutoff),
+        crate::material::AlphaMode::Blend => AlphaMode::Blend,
+    };
+    m.double_sided = a.double_sided;
+    m.cull_mode = (!a.double_sided).then_some(bevy::render::render_resource::Face::Back);
+}
+
+/// A model mesh drawn with another material: its own, to put back.
+#[derive(Component)]
+struct OwnMaterial(Handle<StandardMaterial>);
+
+/// Draws the shown model's primitives with [`Preview3d::model_materials`] instead of their own
+/// materials, and puts their own back when no longer wanted; see
+/// docs/features/models.md#preview.
+#[allow(clippy::type_complexity, clippy::too_many_arguments)]
+fn sync_model_materials(
+    mut commands: Commands,
+    preview: Res<Preview3d>,
+    loaded: Res<LoadedModel>,
+    children: Query<&Children>,
+    roots: Query<Entity, With<AttachmentRoot>>,
+    mut meshes: Query<(
+        &Mesh3d,
+        &mut MeshMaterial3d<StandardMaterial>,
+        Option<&OwnMaterial>,
+    )>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+    mut images: ResMut<Assets<Image>>,
+    // The generation and model root applied, and the materials and images made for them.
+    mut made: Local<(
+        u64,
+        Option<Entity>,
+        Vec<Handle<StandardMaterial>>,
+        Vec<Handle<Image>>,
+    )>,
+) {
+    let Some(model) = loaded.0.as_ref().filter(|m| m.ready) else {
+        return;
+    };
+    let wanted = preview.model_materials.as_deref();
+    let generation = wanted.map_or(0, |w| w.generation);
+    if made.0 == generation && made.1 == Some(model.fit) {
+        return;
+    }
+    // Put every own material back, then apply the wants afresh; models shown at locators are
+    // not this one.
+    let attached: std::collections::HashSet<Entity> = roots
+        .iter()
+        .flat_map(|root| std::iter::once(root).chain(children.iter_descendants(root)))
+        .collect();
+    let entities: Vec<Entity> = children
+        .iter_descendants(model.fit)
+        .filter(|e| !attached.contains(e))
+        .collect();
+    for &entity in &entities {
+        if let Ok((_, mut material, own)) = meshes.get_mut(entity)
+            && let Some(own) = own
+        {
+            material.0 = own.0.clone();
+            commands.entity(entity).remove::<OwnMaterial>();
+        }
+    }
+    for handle in made.2.drain(..) {
+        materials.remove(&handle);
+    }
+    for handle in made.3.drain(..) {
+        images.remove(&handle);
+    }
+    *made = (generation, Some(model.fit), Vec::new(), Vec::new());
+    let Some(wanted) = wanted else {
+        return;
+    };
+    for want in &wanted.wants {
+        // One material per want, made from the first primitive's own for a tint.
+        let mut handle: Option<Handle<StandardMaterial>> = None;
+        for &entity in &entities {
+            let Ok((mesh, mut material, _)) = meshes.get_mut(entity) else {
+                continue;
+            };
+            let Some(id) = primitive_id(&mesh.0) else {
+                continue;
+            };
+            if !want.primitives.contains(&id) {
+                continue;
+            }
+            let own = material.0.clone();
+            let handle = handle.get_or_insert_with(|| {
+                let mut add = |image: &Option<crate::texture::Image>, srgb: bool| {
+                    image.as_ref().map(|i| {
+                        let handle = images.add(bevy_image(i, srgb));
+                        made.3.push(handle.clone());
+                        handle
+                    })
+                };
+                let m = match &want.look {
+                    ModelLook::Assigned(assigned) => {
+                        let (a, textures) = &**assigned;
+                        let orm = add(&textures.orm, false);
+                        let mut m = StandardMaterial {
+                            base_color_texture: add(&textures.base_color, true),
+                            normal_map_texture: add(&textures.normal, false),
+                            metallic_roughness_texture: orm.clone(),
+                            occlusion_texture: orm,
+                            emissive_texture: add(&textures.emissive, true),
+                            depth_map: add(&textures.depth, false),
+                            ..default()
+                        };
+                        apply_values(&mut m, a);
+                        m
+                    }
+                    ModelLook::Tinted(image) => {
+                        let mut m = materials.get(&own).cloned().unwrap_or_default();
+                        m.base_color_texture = add(&Some(image.clone()), true);
+                        m
+                    }
+                };
+                let handle = materials.add(m);
+                made.2.push(handle.clone());
+                handle
+            });
+            material.0 = handle.clone();
+            commands.entity(entity).insert(OwnMaterial(own));
+        }
+    }
 }
 
 /// Uploads a compiled mesh and shows its material parts in the Material mode; see
