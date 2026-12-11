@@ -42,8 +42,8 @@ See [`docs/features/genai.md`](docs/features/genai.md#texture).
 
 | Input                  | Action |
 |------------------------|--------|
-| `Ctrl+Enter` (`Cmd+Enter` on macOS) | Generate (when there is no problem) |
-| `Escape`               | Close; a request in flight is dropped |
+| `Ctrl+Enter` (`Cmd+Enter` on macOS) | Generate in the background and close (when there is no problem) |
+| `Escape`               | Close without generating |
 
 ## File browser
 
