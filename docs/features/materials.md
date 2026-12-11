@@ -346,7 +346,9 @@ build.
 
 Selecting a `*.amat` file in the Input tree shows the material on a shape in
 the canvas 3D view (orbit, zoom and reset as in
-[`canvas.md`](canvas.md#3d-controls)); there is no 2D view.
+[`canvas.md`](canvas.md#3d-controls)). The [view bar](canvas.md#view-bar)
+offers **3D** (the default) and **[Maps](#maps-view)**; the choice is kept
+for the session and shared by every material.
 
 - **Values**: the ones being edited, so the shape changes while a slider is
   dragged, before the file is saved.
@@ -387,6 +389,43 @@ the canvas 3D view (orbit, zoom and reset as in
   session and shared by every material preview (`.amat` and
   [custom materials](custom-materials.md#preview)); images and environment
   maps keep rotating.
+
+## Maps view
+
+**Maps** shows every map the material has, side by side, in a grid of up to
+three columns:
+
+```
++-----------+-----------+-----------+
+| base      | normal    | roughness |
+|           |           |           |
+| Base color| Normal    | Roughness |
+| rock.png  | rock.n.png| rock.r.png|
++-----------+-----------+-----------+
+| metallic  | occlusion | emissive  |
+...
++-----------+-----------+
+| height    | opacity   |
++-----------+-----------+
+```
+
+- One cell per slot that has a file (by name or `[textures]`, an unset
+  slot has none), in slot order: Base color, Normal, Roughness, Metallic,
+  Occlusion, Emissive, Height, Opacity. So base color comes first, and a
+  full material fills 3 × 3 but for one cell.
+- Three columns, as many rows as needed (`ceil(n / 3)`); with fewer than
+  three maps, one column per map. The grid is centered in the canvas,
+  16 px from its edges, cells square with 12 px gaps.
+- Each cell: the map's source file as it is (before ORM packing, the opacity
+  merge or a DirectX flip), fitted inside the square with its aspect kept,
+  alpha ignored, smoothed; below it the slot's name in `TEXT` and the file
+  (as written in `[textures]`, or the by-name file) in `TEXT_WEAK`, 13 px,
+  truncated to the cell.
+- A file that cannot be read shows its error in `TEXT_WEAK` in its cell
+  instead of the image.
+- With no maps: `No maps` in `TEXT_WEAK`, centered.
+- No toolbar or lighting picker; the problems list stays bottom-left. The
+  maps are read with the material, so they follow file changes.
 
 ## Keybindings
 
