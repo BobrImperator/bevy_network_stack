@@ -28,14 +28,19 @@ Right-clicking an Input row, or the empty area below the last row (the
 | New Data ▸ Tree      | as New Folder, see [`trees.md`](trees.md#creating) | always |
 | GenAI ▸ Texture…     | as New Folder, see [`genai.md`](genai.md#texture) | always |
 | GenAI ▸ Material     | disabled placeholder, see [`genai.md`](genai.md#material) | always |
+| Copy                 | the row, or every selected row when it is one of them | rows |
+| Paste                | inside the folder, or the file's folder; see [Paste](#paste) | something copied |
 | Rename               | the row                                   | rows               |
-| Delete               | the row                                   | rows               |
+| Delete               | the row, or every selected row when it is one of them | rows |
 
 Right-clicking a row also selects it, alone, unless it is one of [several
 selected rows](groups.md#selecting-several-rows): then the selection stays and,
 when every selected row is a texture source, the menu starts with **Make
-Material…** and **Make Atlas…** (see [`groups.md`](groups.md#context-menu)). Rename and Delete act
-on the right-clicked row.
+Material…** and **Make Atlas…** (see [`groups.md`](groups.md#context-menu)). Rename acts
+on the right-clicked row; Copy and Delete on every selected row.
+
+The same Copy, Paste and Delete are in the [Edit menu](gui.md#menus), acting
+on the selected Input rows.
 
 ## New Folder
 
@@ -190,14 +195,59 @@ copied whether or not other models use them).
 - A name already in the target fails the drop before anything is copied:
   `Copy failed: <name> already exists in <folder>`.
 
+## Copy and paste
+
+assetc keeps its own clipboard of Input paths (not the system's, so text
+copied elsewhere does not change it, and it is empty when assetc starts).
+
+- **Copy** (`Ctrl+C`) puts the selected Input rows on it, replacing what was
+  there, and shows `Copied <name>` (` and N more` for the other rows) in the
+  status bar. Nothing is written. An entry inside a copied folder, or a
+  sidecar of a copied file, is dropped from the list: it is copied with it.
+- **Paste** (`Ctrl+V`) is disabled while the clipboard is empty.
+
+### Paste
+
+Copies the clipboard's entries, with their [companions](#companions), into
+the **target**: the right-clicked folder or the right-clicked file's folder
+(context menu), else the selected Input folder, or the folder of the
+selected Input file, else the `input` directory. Copies are as they are:
+their paths are not rewritten.
+
+- Entries that no longer exist are skipped; when none is left:
+  `Paste failed: nothing to paste`.
+- A folder cannot be pasted into itself or a folder inside it:
+  `Paste failed: cannot paste <name> inside itself`.
+- **Names**: an entry whose name is free in the target keeps it. Otherwise
+  (pasting into the folder it was copied from, say) it gets the first free
+  name of `<stem> copy<rest>`, `<stem> copy 2<rest>`, `<stem> copy 3<rest>`,
+  …, where `<stem>` is a file name up to its first `.` and `<rest>` the
+  remainder (`rock.png` → `rock copy.png`); a folder's whole name is the
+  stem (`props` → `props copy`). Its companions whose names start with
+  `<stem>.` are renamed the same way (`rock.png.amod` → `rock copy.png.amod`,
+  `brick.n.png` → `brick copy.n.png` for `brick.amat`), so they still go with
+  it; a name counts as free only when every renamed companion's is.
+  A companion that keeps its name (a `.gltf`'s files in a subfolder) and is
+  taken fails the paste before anything is copied: `Paste failed: <name>
+  already exists in <folder>`.
+- On success the tree is rescanned on the Input tab, the target folder is
+  opened, the first copy is selected and the status bar shows `Pasted
+  <name> to <folder>` (` with N more` for the other copies and companions).
+- The clipboard is kept, so the same entries can be pasted again.
+
 ## Delete
 
-- **Delete** in the menu, or the **Delete** key on the selected Input row,
-  opens a confirmation dialog: `Delete <name>?`, with `This permanently
-  deletes it and everything inside it.` for folders or `This permanently
-  deletes the file.` for files, and buttons **Cancel** and **Delete** (the
-  confirming button), in the [dialog look](gui.md#dialogs). Escape or
-  clicking outside cancels.
+- **Delete** in the context menu or the Edit menu, or the **Delete** key,
+  acts on the selected Input rows (the right-clicked row alone when it is
+  not selected). It opens a confirmation dialog: for one entry `Delete
+  <name>?`, with `This permanently deletes it and everything inside it.`
+  for folders or `This permanently deletes the file.` for files; for several
+  `Delete N items?` with `This permanently deletes them and everything
+  inside them.`; buttons **Cancel** and **Delete** (the confirming button),
+  in the [dialog look](gui.md#dialogs). Escape or clicking outside cancels.
+- Several entries are deleted in tree order; an entry inside a deleted
+  folder, or the sidecar of a deleted file, is not deleted twice. A
+  failure stops there: what was deleted before stays deleted.
 - Deleting is permanent (not moved to a trash). A file's
   [`.amod`](../spec/amod.md) sidecar is deleted with it, a model's
   [`.apaint`](../spec/apaint.md) files, its [`.acollider`](../spec/acollider.md) and a texture's
@@ -218,7 +268,7 @@ last build result) until the next operation or build.
 
 ## Keybindings
 
-F2 (rename), Delete (delete), Enter / Escape while renaming, dragging rows
+F2 (rename), Delete (delete), `Ctrl+C` / `Ctrl+V` (copy / paste), Enter / Escape while renaming, dragging rows
 (move), Escape while dragging (cancel); see
 [`KEYS.md`](../../KEYS.md). Moving the selection with the arrow keys is
 described in [`gui.md`](gui.md#file-browser). The keys only act when no text field has focus

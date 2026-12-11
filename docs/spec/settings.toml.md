@@ -8,7 +8,7 @@ file is and how it is read.
 ## Encoding
 
 - [TOML 1.1](https://toml.io/en/v1.1.0), UTF-8.
-- Written by the user; assetc only reads it.
+- Written by the user or by the [Global Settings dialog](../features/user-settings.md#global-settings-dialog), which keeps comments and keys it does not show.
 
 ## Schema
 

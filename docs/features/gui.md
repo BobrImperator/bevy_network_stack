@@ -68,6 +68,14 @@ the platform's default size.
   `Ctrl+,` [config](config.md), `Ctrl+R` rescan (`Cmd` on macOS); each
   works anywhere, even while a text field has focus (not while a dialog is
   open).
+- `Edit` (between `File` and `Build`) holds **Copy**, **Paste** and
+  **Delete** for the Input tree ([copy and paste](file-operations.md#copy-and-paste),
+  [delete](file-operations.md#delete)), each with its shortcut
+  right-aligned (`Ctrl+C`, `Ctrl+V`, `Delete`), then a separator and
+  **Global Settings…**, which opens the [Global Settings
+  dialog](user-settings.md#global-settings-dialog). Copy and Delete are
+  disabled without a selected Input row, Paste while the clipboard is empty;
+  all three without a project. Global Settings works without a project.
 - `Build` holds **Config…** (opens the [Config dialog](config.md)),
   **Build** ([build](build.md#gui)) and **Pack** ([pack](pack.md#gui)),
   each with its shortcut right-aligned in `TEXT_WEAK` like `Quit`. All are

@@ -27,6 +27,15 @@ See [`docs/features/config.md`](docs/features/config.md).
 | `Escape`           | Close without saving; while naming a new target: cancel the name |
 | `Enter`            | While naming a new target: add it |
 
+## Global Settings dialog
+
+See [`docs/features/user-settings.md`](docs/features/user-settings.md#global-settings-dialog).
+
+| Input              | Action |
+|--------------------|--------|
+| `Ctrl+S` (`Cmd+S`) | Save (when there is no problem) |
+| `Escape`           | Close without saving |
+
 ## Generate Texture dialog
 
 See [`docs/features/genai.md`](docs/features/genai.md#texture).
@@ -56,7 +65,9 @@ trees, the others in the Input tree only.
 | `Ctrl` + click (`Cmd` on macOS) | Input tree: add the row to the selection or take it out (see [`docs/features/groups.md`](docs/features/groups.md#selecting-several-rows)) |
 | `Shift` + click | Input tree: select the rows from the selected row to the clicked one |
 | `F2`            | Rename the selected entry (after a press in the sidebar) |
-| `Delete`        | Delete the selected entry, asks first (after a press in the sidebar) |
+| `Delete`        | Delete the selected entries, asks first (after a press in the sidebar) |
+| `Ctrl+C` (`Cmd+C` on macOS) | Copy the selected entries (after a press in the sidebar; see [`docs/features/file-operations.md`](docs/features/file-operations.md#copy-and-paste)) |
+| `Ctrl+V` (`Cmd+V` on macOS) | Paste the copied entries into the selected folder or the selected file's folder (after a press in the sidebar) |
 | `Escape`        | While renaming: cancel; while dragging a row: cancel the move; with several rows selected: keep only the selected row |
 | Drag a row onto a folder | Move it there with its companions, fixing paths; a selected row moves every selected row |
 | Drop files from outside | Copy them into the folder under the pointer (or the selected one) |

@@ -10,8 +10,8 @@ The file's format is in [`docs/spec/settings.toml.md`](../spec/settings.toml.md)
 
 ## Scope
 
-assetc reads the file and resolves each provider's settings; there is no
-CLI or GUI to edit them, the user writes the file by hand. Used by
+assetc reads the file and resolves each provider's settings. It is edited
+in the [Global Settings dialog](#global-settings-dialog) or by hand. Used by
 [GenAI](genai.md).
 
 ## Location
@@ -44,8 +44,56 @@ provider names (`OPENAI_API_KEY` for OpenAI). When set and not empty, the
 variable **wins** over the file, as in most tools that take keys, so a key
 can be swapped for one run without editing the file.
 
+## Global Settings dialog
+
+**Edit → Global Settings…** edits the file. It works with or without a
+project. A [dialog](gui.md#dialogs), 560 px wide:
+
+```
+Global Settings                        ~/.config/assetc/settings.toml
+OpenAI
+Any server with the OpenAI API: set its base URL.
+API key        [ ••••••••••••••••       ] [eye]
+Base URL       [ https://api.openai.com/v1 ]
+Organization   [                        ]
+Project        [                        ]
+Image model    [ gpt-image-1            ]
+OPENAI_API_KEY is set and is used instead of the key here.
+error line                                  [Cancel] [Save]
+```
+
+- Title `Global Settings` (16 px), the file's path on the right in
+  `TEXT_WEAK` (13 px).
+- A section **OpenAI** (14 px) with the note `Any server with the OpenAI
+  API: set its base URL.` (12 px, `TEXT_WEAK`), then one row per key of
+  [`[providers.openai]`](../spec/settings.toml.md#providersopenai): a 120 px
+  label and a single-line field.
+- Empty fields show the default as hint text (`https://api.openai.com/v1`,
+  `gpt-image-1`) or an example (`sk-...`, `org-...`, `proj_...`).
+- **API key** is masked (`•`); the `eye` / `eye-off` button next to it shows
+  / hides it.
+- When `OPENAI_API_KEY` is set and not empty, a line under the fields
+  (`TEXT_WEAK`) says `OPENAI_API_KEY is set and is used instead of the key
+  here.`
+- The bottom line shows, in red, the first problem of the edited values as
+  [loading](#loading) checks them (a base URL not starting with `http://`
+  or `https://`); **Save** is disabled while there is one.
+- **Save** (or `Ctrl+S`) writes the file and closes the dialog; the status
+  bar shows `Saved global settings`. A field left empty removes its key, so
+  the default applies; an `[providers.openai]` table left with no key is
+  removed. Comments, other keys and formatting of the file are kept. The
+  folder is created when missing, and on Unix the file is made readable by
+  its owner only (mode `600`). A failure to write shows `Save failed:
+  <reason>` in the bottom line and the dialog stays open.
+- **Cancel** or `Escape` closes without writing; a click outside does
+  nothing.
+- If the file cannot be read or parsed when the dialog opens, it shows only
+  that error and **Close**. Without a settings path (no home directory) it
+  shows `No home directory for the settings file` and **Close**.
+
 ## Secrets
 
 - assetc never prints, logs or shows a key: debug output of the settings
   shows `"***"` in its place.
-- The file should be readable by its owner only (`chmod 600` on Unix).
+- The file should be readable by its owner only (`chmod 600` on Unix);
+  the dialog writes it that way.

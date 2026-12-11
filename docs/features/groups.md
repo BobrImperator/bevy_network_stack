@@ -31,8 +31,9 @@ In the Input tree (see [`gui.md`](gui.md#file-browser)):
 - Dragging a selected row [moves every selected row](file-operations.md#several-rows)
   into the folder it is dropped on; dragging a row that is not selected moves
   that row alone.
-- **Rename**, **Delete**, `F2` and `Delete` act on one row as before: the
-  right-clicked row, or the selected row for keys.
+- **Rename** and `F2` act on one row as before: the right-clicked row, or
+  the selected row for keys. **Copy**, **Delete**, `Ctrl+C` and `Delete` act
+  on every selected row (see [`file-operations.md`](file-operations.md#copy-and-paste)).
 
 ## Context menu
 
