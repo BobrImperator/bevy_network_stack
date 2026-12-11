@@ -27,9 +27,12 @@ The Inspector's **Parameters** tab (`sliders-vertical`) edits the selected
 the [property editor](gui.md#property-editor) look, with one **Output**
 section (collapsible):
 
-- **Width**, **Height** (integer fields, 1–4096), **Cell width** (1–Width)
-  and **Cell height** (1–Height): the image and the size of each gradient's
-  cell, drag or type.
+- **Width** (Cell width–4096), **Height** (Cell height–4096), **Cell
+  width** (1–Width) and **Cell height** (1–Height), integer fields: the
+  image and the size of each gradient's cell, drag or type.
+- Resizing the image never changes the cells: Width and Height stop at the
+  cell's size (to make the image smaller than that, shrink the cell first),
+  and the cells keep their size when the image grows.
 - **Layout**: dropdown **Rows** / **Columns**, the order the gradients fill
   the cells in; each option's tooltip says it ("Left to right, then down" /
   "Top to bottom, then right").
