@@ -40,7 +40,7 @@ When none can be found (no home directory), there are no user settings.
 ## Environment variables
 
 A provider's secret can also come from the environment variable its
-provider names (`OPENAI_API_KEY` for OpenAI). When set and not empty, the
+provider names (`OPENAI_API_KEY` for OpenAI, `GEMINI_API_KEY` for Gemini). When set and not empty, the
 variable **wins** over the file, as in most tools that take keys, so a key
 can be swapped for one run without editing the file.
 
@@ -59,8 +59,14 @@ Organization   [                        ]
 Project        [                        ]
 Image model    [ gpt-image-2.5-sunburst ]
 OPENAI_API_KEY is set and is used instead of the key here.
+Gemini (Nano Banana)
+API key        [ ••••••••••••••••       ] [eye]
+Base URL       [ https://generativelanguage.googleapis.com/v1beta ]
+Image model    [ gemini-nano-banana-3   ]
 error line                                  [Cancel] [Save]
 ```
+
+The fields scroll when the window is too short for them.
 
 - Title `Global Settings` (16 px), the file's path on the right in
   `TEXT_WEAK` (13 px).
@@ -72,16 +78,18 @@ error line                                  [Cancel] [Save]
   `gpt-image-2.5-sunburst`) or an example (`sk-...`, `org-...`, `proj_...`).
 - **API key** is masked (`•`); the `eye` / `eye-off` button next to it shows
   / hides it.
-- When `OPENAI_API_KEY` is set and not empty, a line under the fields
-  (`TEXT_WEAK`) says `OPENAI_API_KEY is set and is used instead of the key
-  here.`
+- A second section **Gemini (Nano Banana)** does the same for
+  [`[providers.gemini]`](../spec/settings.toml.md#providersgemini): API key
+  (masked, with its own eye button), Base URL and Image model.
+- When `OPENAI_API_KEY` (`GEMINI_API_KEY`) is set and not empty, a line
+  under its section (`TEXT_WEAK`) says `OPENAI_API_KEY is set and is used
+  instead of the key here.` (with `GEMINI_API_KEY`).
 - The bottom line shows, in red, the first problem of the edited values as
   [loading](#loading) checks them (a base URL not starting with `http://`
   or `https://`); **Save** is disabled while there is one.
 - **Save** (or `Ctrl+S`) writes the file and closes the dialog; the status
   bar shows `Saved global settings`. A field left empty removes its key, so
-  the default applies; an `[providers.openai]` table left with no key is
-  removed. Comments, other keys and formatting of the file are kept. The
+  the default applies; a provider table left with no key is removed. Comments, other keys and formatting of the file are kept. The
   folder is created when missing, and on Unix the file is made readable by
   its owner only (mode `600`). A failure to write shows `Save failed:
   <reason>` in the bottom line and the dialog stays open.
