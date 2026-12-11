@@ -375,6 +375,113 @@ pub fn copy_into(input: &Path, paths: &[PathBuf], dest: &Path) -> Result<Report,
     })
 }
 
+/// `paths` without those that go with another one: inside a folder of the list, or a
+/// companion of another entry. See docs/features/file-operations.md#copy-and-paste.
+pub fn outermost(paths: &[PathBuf]) -> Vec<PathBuf> {
+    let mut out: Vec<PathBuf> = Vec::new();
+    for p in paths {
+        let with_other = paths.iter().any(|q| {
+            q != p && (p.starts_with(q) || companions(None, q).iter().skip(1).any(|c| c == p))
+        });
+        if !with_other && !out.contains(p) {
+            out.push(p.clone());
+        }
+    }
+    out
+}
+
+/// Copies input entries (the clipboard's) into `dest` with their companions, renaming those
+/// whose names are taken; returns the copy of the first. See
+/// docs/features/file-operations.md#paste.
+pub fn paste(input: &Path, paths: &[PathBuf], dest: &Path) -> Result<Report, String> {
+    check_inside(input, dest, true)?;
+    let existing: Vec<PathBuf> = paths.iter().filter(|p| p.exists()).cloned().collect();
+    let roots = outermost(&existing);
+    if roots.is_empty() {
+        return Err("nothing to paste".into());
+    }
+    for root in &roots {
+        if root.is_dir() && dest.starts_with(root) {
+            return Err(format!("cannot paste {} inside itself", name_of(root)));
+        }
+    }
+    let mut copies: Vec<(PathBuf, PathBuf)> = Vec::new();
+    for root in &roots {
+        let from = root.parent().unwrap_or(root);
+        let group: Vec<PathBuf> = companions(None, root)
+            .into_iter()
+            .filter(|p| !copies.iter().any(|(f, _)| f == p))
+            .collect();
+        let name = name_of(root);
+        let stem = if root.is_dir() {
+            name.as_str()
+        } else {
+            match name.find('.') {
+                Some(0) | None => name.as_str(),
+                Some(i) => &name[..i],
+            }
+        };
+        let planned = |to: &Path, copies: &[(PathBuf, PathBuf)]| {
+            to.exists() || copies.iter().any(|(_, t)| t == to)
+        };
+        let mut chosen = None;
+        for n in 0..10_000 {
+            let new_stem = match n {
+                0 => stem.to_owned(),
+                1 => format!("{stem} copy"),
+                n => format!("{stem} copy {n}"),
+            };
+            // Each companion's copy, and whether its name follows the entry's.
+            let targets: Vec<(PathBuf, PathBuf, bool)> = group
+                .iter()
+                .map(|p| {
+                    let rel = p.strip_prefix(from).unwrap_or(p);
+                    let file = rel.to_string_lossy();
+                    let renamed = (rel.components().count() == 1)
+                        .then(|| file.strip_prefix(stem))
+                        .flatten()
+                        .filter(|rest| rest.is_empty() || rest.starts_with('.'))
+                        .map(|rest| format!("{new_stem}{rest}"));
+                    match renamed {
+                        Some(file) => (p.clone(), dest.join(file), true),
+                        None => (p.clone(), dest.join(rel), false),
+                    }
+                })
+                .collect();
+            // The entry itself must get a free name; a companion keeping its name must be free.
+            if let Some((_, to, _)) = targets
+                .iter()
+                .find(|(_, to, renamed)| !renamed && planned(to, &copies))
+            {
+                return Err(format!(
+                    "{} already exists in {}",
+                    name_of(to),
+                    name_of(to.parent().unwrap_or(dest))
+                ));
+            }
+            if targets.iter().all(|(_, to, _)| !planned(to, &copies)) {
+                chosen = Some(
+                    targets
+                        .into_iter()
+                        .map(|(p, to, _)| (p, to))
+                        .collect::<Vec<_>>(),
+                );
+                break;
+            }
+        }
+        copies.extend(chosen.ok_or("no free name")?);
+    }
+    for (from, to) in &copies {
+        copy_entry(from, to).map_err(|e| format!("{}: {e}", name_of(from)))?;
+    }
+    Ok(Report {
+        path: copies[0].1.clone(),
+        more: copies.len() - 1,
+        fixed: 0,
+        others: Vec::new(),
+    })
+}
+
 fn copy_entry(from: &Path, to: &Path) -> std::io::Result<()> {
     if let Some(parent) = to.parent() {
         fs::create_dir_all(parent)?;
@@ -1260,6 +1367,51 @@ mod tests {
         assert!(outside.join("Fox.glb").is_file());
         let e = copy_into(&input, &paths[..1], &input.join("sub")).unwrap_err();
         assert_eq!(e, "Fox.glb already exists in sub");
+    }
+
+    #[test]
+    fn pastes_with_free_names() {
+        let (_dir, input) = input();
+        let sub = input.join("sub");
+        fs::write(sub.join("rock.png"), "x").unwrap();
+        fs::write(sub.join("rock.png.amod"), "").unwrap();
+        fs::write(sub.join("brick.amat"), "").unwrap();
+        fs::write(sub.join("brick.n.png"), "").unwrap();
+        fs::create_dir(sub.join("props")).unwrap();
+        fs::write(sub.join("props/a.png"), "").unwrap();
+        // Into the same folder: renamed, with their companions.
+        let paths = [
+            sub.join("rock.png"),
+            sub.join("rock.png.amod"),
+            sub.join("brick.amat"),
+            sub.join("props"),
+            sub.join("props/a.png"),
+            sub.join("gone.png"),
+        ];
+        let report = paste(&input, &paths, &sub).unwrap();
+        assert_eq!((report.path, report.more), (sub.join("rock copy.png"), 4));
+        for f in [
+            "rock copy.png.amod",
+            "brick copy.amat",
+            "brick copy.n.png",
+            "props copy/a.png",
+        ] {
+            assert!(sub.join(f).is_file(), "{f}");
+        }
+        let again = paste(&input, &paths[..1], &sub).unwrap();
+        assert_eq!(again.path, sub.join("rock copy 2.png"));
+        assert!(sub.join("rock copy 2.png.amod").is_file());
+        // Elsewhere: names kept.
+        let report = paste(&input, &paths[..1], &input).unwrap();
+        assert_eq!((report.path, report.more), (input.join("rock.png"), 1));
+        assert_eq!(
+            paste(&input, &[sub.join("props")], &sub.join("props")).unwrap_err(),
+            "cannot paste props inside itself"
+        );
+        assert_eq!(
+            paste(&input, &[sub.join("gone.png")], &sub).unwrap_err(),
+            "nothing to paste"
+        );
     }
 
     #[test]

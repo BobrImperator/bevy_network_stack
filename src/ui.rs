@@ -55,6 +55,7 @@ mod curve;
 mod custom;
 mod data;
 mod gen_texture;
+mod global_settings;
 mod graph;
 mod make_atlas;
 mod make_material;
@@ -115,7 +116,14 @@ struct UiState {
     /// Open folders in the file browser.
     open: HashSet<PathBuf>,
     rename: Option<Rename>,
-    confirm_delete: Option<PathBuf>,
+    /// The entries a confirmation asks to delete.
+    confirm_delete: Option<Vec<PathBuf>>,
+    /// Input entries copied, see docs/features/file-operations.md#copy-and-paste.
+    clipboard: Vec<PathBuf>,
+    /// An Edit menu item chosen, done once the project is at hand.
+    edit: Option<FileOp>,
+    /// The Global Settings dialog, open; see docs/features/user-settings.md#global-settings-dialog.
+    global_settings: Option<global_settings::GlobalSettings>,
     /// The other Input rows selected with the selected one; see
     /// docs/features/groups.md#selecting-several-rows.
     marked: Vec<PathBuf>,
@@ -690,6 +698,9 @@ impl Default for UiState {
             open: HashSet::new(),
             rename: None,
             confirm_delete: None,
+            clipboard: Vec::new(),
+            edit: None,
+            global_settings: None,
             marked: Vec::new(),
             make_material: None,
             make_atlas: None,
@@ -1497,6 +1508,19 @@ fn shell(
     make_material_dialog(&ctx, &mut state, &project);
     make_atlas_dialog(&ctx, &mut state, &project);
     gen_texture_dialog(&ctx, &mut state, &project);
+    if let Some(op) = state.edit.take() {
+        apply_file_op(&mut state, &project, op);
+    }
+    if let Some(dialog) = &mut state.global_settings {
+        match global_settings::show(&ctx, dialog) {
+            global_settings::End::Open => {}
+            global_settings::End::Close => state.global_settings = None,
+            global_settings::End::Saved => {
+                state.global_settings = None;
+                state.notice = Some("Saved global settings".into());
+            }
+        }
+    }
     if state.licenses {
         state.licenses = licenses_dialog(&ctx);
     }
@@ -2202,6 +2226,12 @@ fn bar_frame() -> Frame {
         .stroke(Stroke::new(1.0, STROKE))
 }
 
+const COPY_SHORTCUT: egui::KeyboardShortcut =
+    egui::KeyboardShortcut::new(egui::Modifiers::COMMAND, egui::Key::C);
+const PASTE_SHORTCUT: egui::KeyboardShortcut =
+    egui::KeyboardShortcut::new(egui::Modifiers::COMMAND, egui::Key::V);
+const DELETE_SHORTCUT: egui::KeyboardShortcut =
+    egui::KeyboardShortcut::new(egui::Modifiers::NONE, egui::Key::Delete);
 const BUILD_SHORTCUT: egui::KeyboardShortcut =
     egui::KeyboardShortcut::new(egui::Modifiers::COMMAND, egui::Key::B);
 const RESCAN_SHORTCUT: egui::KeyboardShortcut =
@@ -2255,7 +2285,7 @@ fn menu_bar(
         // docs/features/pack.md#gui, docs/features/config.md and docs/features/gui.md#file-browser.
         // Not while a dialog is open; pack first, as its shortcut holds the build's.
         let building = matches!(state.build, BuildStatus::Running(..));
-        if state.config.is_none() {
+        if state.config.is_none() && state.global_settings.is_none() {
             if ui.input_mut(|i| i.consume_shortcut(&PACK_SHORTCUT)) {
                 state.start_build = true;
                 state.pack = true;
@@ -2273,6 +2303,29 @@ fn menu_bar(
         ui.menu_button("File", |ui| {
             if shortcut_row(ui, "Quit", &quit, true).clicked() {
                 exit.write(AppExit::Success);
+            }
+        });
+        // See docs/features/gui.md#menus and docs/features/file-operations.md#copy-and-paste.
+        ui.menu_button("Edit", |ui| {
+            let selected = selected_input(state);
+            let can_edit = has_project && !selected.is_empty();
+            if shortcut_row(ui, "Copy", &COPY_SHORTCUT, can_edit).clicked() {
+                state.edit = Some(FileOp::Clip(selected.clone()));
+                ui.close();
+            }
+            let can_paste = has_project && !state.clipboard.is_empty();
+            if shortcut_row(ui, "Paste", &PASTE_SHORTCUT, can_paste).clicked() {
+                state.edit = Some(FileOp::Paste(None));
+                ui.close();
+            }
+            if shortcut_row(ui, "Delete", &DELETE_SHORTCUT, can_edit).clicked() {
+                state.edit = Some(FileOp::Delete(selected));
+                ui.close();
+            }
+            ui.separator();
+            if menu_item(ui, "Global Settings…", None).clicked() {
+                state.global_settings = Some(global_settings::GlobalSettings::open());
+                ui.close();
             }
         });
         ui.menu_button("Build", |ui| {
@@ -2483,6 +2536,7 @@ fn left_sidebar(ui: &mut Ui, state: &mut UiState, project: &Project, trees: &Fil
                 && state.make_material.is_none()
                 && state.make_atlas.is_none()
                 && state.gen_texture.is_none()
+                && state.global_settings.is_none()
                 && state.config.is_none()
                 && !state.licenses
                 && !ui.ctx().egui_wants_keyboard_input();
@@ -2509,6 +2563,7 @@ fn left_sidebar(ui: &mut Ui, state: &mut UiState, project: &Project, trees: &Fil
                 editable,
                 rename: &mut state.rename,
                 rename_done: None,
+                can_paste: !state.clipboard.is_empty(),
                 action: None,
                 scroll_to,
                 marks: (location == Location::Input).then_some(&state.build_marks),
@@ -2530,7 +2585,17 @@ fn left_sidebar(ui: &mut Ui, state: &mut UiState, project: &Project, trees: &Fil
                     let Some(input) = &input else {
                         return;
                     };
-                    response.context_menu(|ui| create_items(ui, input, &mut cx.action));
+                    response.context_menu(|ui| {
+                        create_items(ui, input, &mut cx.action);
+                        if cx.can_paste {
+                            ui.separator();
+                            if menu_item(ui, "Paste", None).clicked() {
+                                cx.action =
+                                    Some(TreeAction::Op(FileOp::Paste(Some(input.clone()))));
+                                ui.close();
+                            }
+                        }
+                    });
                     if dragging.is_none() && !files_hover {
                         return;
                     }
@@ -2679,9 +2744,17 @@ fn left_sidebar(ui: &mut Ui, state: &mut UiState, project: &Project, trees: &Fil
             {
                 if ui.input(|i| i.key_pressed(egui::Key::F2)) {
                     apply_file_op(state, project, FileOp::Rename(selection.path));
-                } else if ui.input(|i| i.key_pressed(egui::Key::Delete)) {
-                    apply_file_op(state, project, FileOp::Delete(selection.path));
+                } else if ui.input_mut(|i| i.consume_shortcut(&DELETE_SHORTCUT)) {
+                    apply_file_op(state, project, FileOp::Delete(selected_input(state)));
+                } else if ui.input_mut(|i| i.consume_shortcut(&COPY_SHORTCUT)) {
+                    apply_file_op(state, project, FileOp::Clip(selected_input(state)));
                 }
+            }
+            if keys_free
+                && !state.clipboard.is_empty()
+                && ui.input_mut(|i| i.consume_shortcut(&PASTE_SHORTCUT))
+            {
+                apply_file_op(state, project, FileOp::Paste(None));
             }
         }
     }
@@ -2928,7 +3001,11 @@ enum FileOp {
     NewCustomMaterial(PathBuf),
     NewShader(PathBuf),
     Rename(PathBuf),
-    Delete(PathBuf),
+    Delete(Vec<PathBuf>),
+    /// Puts entries on the clipboard.
+    Clip(Vec<PathBuf>),
+    /// Pastes the clipboard into a folder; `None` is the selection's folder.
+    Paste(Option<PathBuf>),
     /// Entries and the folder to move them into.
     Move(Vec<PathBuf>, PathBuf),
     /// Files from outside the input directory and the folder to copy them into.
@@ -2983,6 +3060,8 @@ struct TreeCx<'a> {
     rename: &'a mut Option<Rename>,
     /// Set when a rename should be committed (`Some(true)`) or cancelled (`Some(false)`).
     rename_done: Option<bool>,
+    /// Whether the clipboard holds something to paste.
+    can_paste: bool,
     action: Option<TreeAction>,
     /// The row to scroll into view.
     scroll_to: Option<PathBuf>,
@@ -3245,12 +3324,20 @@ fn tree_entry(ui: &mut Ui, node: &Node, depth: usize, chevron: Option<Icon>, cx:
             }
             create_items(ui, &dir, &mut cx.action);
             ui.separator();
+            if menu_item(ui, "Copy", None).clicked() {
+                cx.action = Some(TreeAction::Op(FileOp::Clip(group.clone())));
+                ui.close();
+            }
+            if cx.can_paste && menu_item(ui, "Paste", None).clicked() {
+                cx.action = Some(TreeAction::Op(FileOp::Paste(Some(dir.clone()))));
+                ui.close();
+            }
             if menu_item(ui, "Rename", None).clicked() {
                 cx.action = Some(TreeAction::Op(FileOp::Rename(node.path.clone())));
                 ui.close();
             }
             if menu_item(ui, "Delete", None).clicked() {
-                cx.action = Some(TreeAction::Op(FileOp::Delete(node.path.clone())));
+                cx.action = Some(TreeAction::Op(FileOp::Delete(group.clone())));
                 ui.close();
             }
         });
@@ -3338,6 +3425,28 @@ fn tree_row(
 
 /// Where a drop lands when the pointer is not over the Input tree: the selected Input folder,
 /// the folder of the selected Input file, else the input directory.
+/// The selected Input rows: the selected one first, then the others.
+fn selected_input(state: &UiState) -> Vec<PathBuf> {
+    state
+        .selection
+        .iter()
+        .filter(|s| s.location == Location::Input)
+        .map(|s| s.path.clone())
+        .chain(state.marked.iter().cloned())
+        .collect()
+}
+
+/// Where Edit → Paste puts the clipboard; see docs/features/file-operations.md#paste.
+fn paste_target(state: &UiState, input: &Path) -> PathBuf {
+    drop_fallback(state.selection.as_ref(), input)
+}
+
+fn file_name(path: &Path) -> String {
+    path.file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default()
+}
+
 fn drop_fallback(selection: Option<&Selection>, input: &Path) -> PathBuf {
     match selection.filter(|s| s.location == Location::Input) {
         Some(s) if s.path.is_dir() => s.path.clone(),
@@ -3525,8 +3634,28 @@ fn apply_file_op(state: &mut UiState, project: &Project, op: FileOp) {
             });
             return;
         }
-        FileOp::Delete(path) => {
-            state.confirm_delete = Some(path);
+        FileOp::Delete(paths) => {
+            if !paths.is_empty() {
+                state.confirm_delete = Some(paths);
+            }
+            return;
+        }
+        FileOp::Clip(paths) => {
+            let roots = fileops::outermost(&paths);
+            if let Some(first) = roots.first() {
+                let mut text = format!("Copied {}", file_name(first));
+                if roots.len() > 1 {
+                    text += &format!(" and {} more", roots.len() - 1);
+                }
+                state.notice = Some(text);
+                state.clipboard = roots;
+            }
+            return;
+        }
+        FileOp::Paste(dest) => {
+            let dest = dest.unwrap_or_else(|| paste_target(state, &input));
+            let pasted = fileops::paste(&input, &state.clipboard.clone(), &dest);
+            moved_or_copied(state, &input, &dest, pasted, ("Pasted", "Paste failed"));
             return;
         }
         FileOp::Move(paths, dest) => {
@@ -3829,44 +3958,51 @@ fn make_atlas_dialog(ctx: &egui::Context, state: &mut UiState, project: &Project
 
 /// The delete confirmation dialog, see docs/features/file-operations.md#delete.
 fn confirm_delete(ctx: &egui::Context, state: &mut UiState, project: &Project) {
-    let Some(path) = state.confirm_delete.clone() else {
+    let Some(paths) = state.confirm_delete.clone() else {
         return;
     };
-    let name = path
-        .file_name()
-        .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_default();
-    let message = if path.is_dir() {
-        "This permanently deletes it and everything inside it."
-    } else {
-        "This permanently deletes the file."
+    let (title, message) = match paths.as_slice() {
+        [path] => (
+            format!("Delete {}?", file_name(path)),
+            if path.is_dir() {
+                "This permanently deletes it and everything inside it."
+            } else {
+                "This permanently deletes the file."
+            },
+        ),
+        _ => (
+            format!("Delete {} items?", paths.len()),
+            "This permanently deletes them and everything inside them.",
+        ),
     };
-    let answer = dialog(
-        ctx,
-        "confirm_delete",
-        &format!("Delete {name}?"),
-        message,
-        "Delete",
-    );
+    let answer = dialog(ctx, "confirm_delete", &title, message, "Delete");
     if answer == Some(true) {
         state.confirm_delete = None;
         state.notice = None;
         let Some(input) = project.input_dir() else {
             return;
         };
-        match fileops::delete(&input, &path) {
-            Ok(()) => {
-                state.rescan = true;
-                if state
-                    .selection
-                    .as_ref()
-                    .is_some_and(|s| s.path.starts_with(&path))
-                {
-                    state.selection = None;
-                    state.reinspect = true;
-                }
+        let mut sorted = paths;
+        sorted.sort();
+        for path in sorted {
+            // Gone with a folder or a file deleted before.
+            if std::fs::symlink_metadata(&path).is_err() {
+                continue;
             }
-            Err(e) => state.notice = Some(format!("Delete failed: {e}")),
+            state.rescan = true;
+            state.marked.retain(|p| !p.starts_with(&path));
+            if state
+                .selection
+                .as_ref()
+                .is_some_and(|s| s.path.starts_with(&path))
+            {
+                state.selection = None;
+                state.reinspect = true;
+            }
+            if let Err(e) = fileops::delete(&input, &path) {
+                state.notice = Some(format!("Delete failed: {e}"));
+                break;
+            }
         }
     } else if answer == Some(false) {
         state.confirm_delete = None;

@@ -181,6 +181,103 @@ impl Settings {
     }
 }
 
+/// The `[providers.openai]` keys, in the order the dialog shows them.
+pub const OPENAI_KEYS: [&str; 5] = [
+    "api_key",
+    "base_url",
+    "organization",
+    "project",
+    "image_model",
+];
+
+impl OpenAiSettings {
+    pub fn get(&self, key: &str) -> Option<&str> {
+        match key {
+            "api_key" => self.api_key.as_deref(),
+            "base_url" => self.base_url.as_deref(),
+            "organization" => self.organization.as_deref(),
+            "project" => self.project.as_deref(),
+            "image_model" => self.image_model.as_deref(),
+            _ => None,
+        }
+    }
+}
+
+/// `text` (a settings file, maybe empty) with `[providers.openai]` set to `openai`: empty
+/// values remove their key, and an empty table goes. Comments and other keys are kept.
+pub fn with_openai(text: &str, openai: &OpenAiSettings) -> Result<String, String> {
+    let mut doc: toml_edit::DocumentMut = text
+        .parse()
+        .map_err(|e: toml_edit::TomlError| e.message().trim().to_owned())?;
+    let providers = doc
+        .entry("providers")
+        .or_insert_with(|| {
+            let mut t = toml_edit::Table::new();
+            t.set_implicit(true);
+            toml_edit::Item::Table(t)
+        })
+        .as_table_like_mut()
+        .ok_or("providers must be a table")?;
+    let table = providers
+        .entry("openai")
+        .or_insert(toml_edit::table())
+        .as_table_like_mut()
+        .ok_or("providers.openai must be a table")?;
+    for key in OPENAI_KEYS {
+        match openai.get(key).filter(|v| !v.is_empty()) {
+            Some(value) => {
+                table.insert(key, toml_edit::value(value));
+            }
+            None => {
+                table.remove(key);
+            }
+        }
+    }
+    // Comments written above a removed table stay, at the end of the file.
+    let mut kept = String::new();
+    if table.is_empty() {
+        if let Some(toml_edit::Item::Table(t)) = providers.remove("openai") {
+            kept += t.decor().prefix().and_then(|p| p.as_str()).unwrap_or("");
+        }
+    }
+    if providers.is_empty() {
+        doc.remove("providers");
+    }
+    if !kept.trim().is_empty() {
+        let trailing = doc.trailing().as_str().unwrap_or("").to_owned();
+        doc.set_trailing(format!("{trailing}{kept}"));
+    }
+    let text = doc.to_string();
+    parse(&text)?;
+    Ok(text)
+}
+
+/// Writes `text` to the settings file at `path`, creating its folder; on Unix readable by its
+/// owner only.
+pub fn write(path: &Path, text: &str) -> Result<(), String> {
+    use std::io::Write;
+    if let Some(dir) = path.parent() {
+        fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    }
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+        options.mode(0o600);
+        // An existing file keeps its mode on open: narrow it before writing the key.
+        if path.exists() {
+            fs::set_permissions(path, fs::Permissions::from_mode(0o600))
+                .map_err(|e| format!("{}: {e}", path.display()))?;
+        }
+    }
+    let mut file = options
+        .open(path)
+        .map_err(|e| format!("{}: {e}", path.display()))?;
+    file.write_all(text.as_bytes())
+        .map_err(|e| format!("{}: {e}", path.display()))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -273,6 +370,47 @@ mod tests {
         fs::write(&path, "providers = 1").unwrap();
         let err = load_from(&path).unwrap_err().to_string();
         assert!(err.starts_with(&path.display().to_string()), "{err}");
+    }
+
+    #[test]
+    fn writes_openai_keeping_the_rest() {
+        let text = "# mine\n[providers.openai]\napi_key = \"old\" # key\nproject = \"p\"\n";
+        let openai = OpenAiSettings {
+            api_key: Some("sk-new".into()),
+            base_url: Some("http://localhost:1234/v1".into()),
+            ..Default::default()
+        };
+        let out = with_openai(text, &openai).unwrap();
+        assert!(out.starts_with("# mine\n"), "{out}");
+        let read = parse(&out).unwrap().providers.openai.unwrap();
+        assert_eq!(read, openai);
+        assert_eq!(
+            with_openai(text, &OpenAiSettings::default())
+                .unwrap()
+                .trim(),
+            "# mine"
+        );
+        let fresh = with_openai("", &openai).unwrap();
+        assert!(fresh.starts_with("[providers.openai]"), "{fresh}");
+        let bad = OpenAiSettings {
+            base_url: Some("localhost".into()),
+            ..Default::default()
+        };
+        assert!(with_openai("", &bad).is_err());
+    }
+
+    #[test]
+    fn writes_private_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("assetc/settings.toml");
+        write(&path, "a = 1\n").unwrap();
+        assert_eq!(fs::read_to_string(&path).unwrap(), "a = 1\n");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = fs::metadata(&path).unwrap().permissions().mode();
+            assert_eq!(mode & 0o777, 0o600);
+        }
     }
 
     #[test]
