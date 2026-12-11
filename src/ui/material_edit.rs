@@ -1050,3 +1050,58 @@ pub fn canvas_material(
     });
     chosen.filter(|c| c != light)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn maps_fill_three_columns() {
+        let area = Rect::from_min_size(egui::pos2(0.0, 0.0), vec2(900.0, 900.0));
+        let full = map_grid(area, 8);
+        assert_eq!(full.len(), 8);
+        // 3 × 3 but for one: rows start at the same left, square cells, inside the area.
+        assert_eq!(full[0].left(), full[3].left());
+        assert_eq!(full[0].top(), full[1].top());
+        assert!(full[6].top() > full[3].top());
+        for cell in &full {
+            assert_eq!(cell.width(), cell.height());
+            assert!(area.contains_rect(*cell), "{cell:?}");
+        }
+        // Fewer maps than three: one column each, one row.
+        let two = map_grid(area, 2);
+        assert_eq!(two[0].top(), two[1].top());
+        assert!(two[0].width() > full[0].width());
+    }
+
+    #[test]
+    fn tiles_read_every_map_in_slot_order() {
+        let dir = tempfile::tempdir().unwrap();
+        let png = |name: &str| {
+            crate::imagefile::tests::png(
+                &dir.path().join(name),
+                &crate::imagefile::Image::filled(2, 2, [10, 20, 30, 0]),
+            )
+        };
+        png("rock.png");
+        png("rock.r.png");
+        png("rock.n.png");
+        std::fs::write(dir.path().join("rock.h.png"), b"not a png").unwrap();
+        std::fs::write(
+            dir.path().join("rock.amat"),
+            "[textures]\nroughness = \"\"\n",
+        )
+        .unwrap();
+        let (prepared, _) = prepare(dir.path(), &dir.path().join("rock.amat"), None);
+        let tiles = prepared.unwrap().tiles;
+        let slots: Vec<Slot> = tiles.iter().map(|t| t.slot).collect();
+        assert_eq!(slots, [Slot::BaseColor, Slot::Normal, Slot::Height]);
+        assert_eq!(tiles[0].file, "rock.png");
+        // Alpha ignored.
+        assert_eq!(
+            tiles[0].image.as_ref().unwrap().texels()[0],
+            [10, 20, 30, 255]
+        );
+        assert!(tiles[2].image.is_err());
+    }
+}
