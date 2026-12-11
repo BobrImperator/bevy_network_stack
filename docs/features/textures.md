@@ -164,6 +164,28 @@ from an image prepared by hand.
 - Normal maps are averaged like any other linear data; the vectors are not
   renormalized.
 
+### Alpha coverage
+
+The base color texture of a material with `alpha_mode = "mask"` (see
+[`materials.md`](materials.md#alpha-coverage)) keeps the share of texels
+that pass the material's cutoff the same on every level, so cutouts neither
+vanish nor fill in at a distance (after Castaño's "alpha-tested
+mipmapping"). With `t = ceil(alpha_cutoff × 255)`:
+
+1. Level 0's **coverage** `c` is the share of its texels with alpha ≥ `t`.
+2. The levels are generated as above, each from the previous one before it
+   is scaled.
+3. Each generated level `n ≥ 1` with `N` texels keeps `k = round(c × N)`
+   texels: with `a` the `k`-th largest alpha of the level, every alpha
+   becomes `min(255, round(alpha × t / a))`, so exactly the texels with
+   alpha ≥ `a` pass.
+4. A level is left as it is when `k = 0` or `a = 0`. The whole texture is
+   left as it is when `alpha_cutoff` is 0 or level 0 has no alpha below 255.
+
+Levels from [`.amipmap`](mipmaps.md) files are written as they are; only
+generated levels are scaled. The CLI line ends in `, alpha coverage`
+(`(bc7, srgb, 11 levels, alpha coverage)`) when the rule applies.
+
 ## Modifiers
 
 A `.png` / `.jpg` / `.jpeg` / `.tga` in `input` can carry the same modifier stack as

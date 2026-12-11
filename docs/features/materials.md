@@ -20,9 +20,11 @@ Materials for other shaders, with any values and textures, are
 | `occlusion`  | `.ao`  | linear      | packed into ORM, channel R          |
 | `emissive`   | `.e`   | sRGB        | its own texture                     |
 | `height`     | `.h`   | linear      | its own texture                     |
+| `opacity`    | `.a`   | linear      | packed into the base color texture, channel A, see [Opacity](#opacity) |
 
-Suffixes are case-sensitive. Alpha comes from the base color texture's alpha
-channel; there is no separate opacity slot yet.
+Suffixes are case-sensitive. Alpha (what `alpha_mode` `mask` and `blend`
+use) is the base color texture's alpha channel: the base color file's own,
+or the `.a` file's when the material has one.
 
 ## Finding materials
 
@@ -113,6 +115,50 @@ a full mip chain:
 - A missing slot is filled with 255 so its factor alone applies: no
   occlusion, and roughness / metallic equal to their factors.
 
+### Opacity
+
+A material with an `opacity` file (`brick.a.png`, a cutout mask authored on
+its own, or a base color saved without alpha such as a JPEG) has it packed
+into its base color texture's alpha, so `.amat.bin` and every shader stay as
+they are:
+
+- The base color texture keeps its asset path (`brick/brick`) and its RGB;
+  its **A** is the opacity file's **red** channel (grayscale works as-is).
+  The CLI names both sources: `brick/leaves.png, brick/leaves.a.png ->
+  brick/leaves.atex.bin (bc7, srgb, 11 levels, alpha coverage)`.
+- Without a base color file, the base color texture is made from the
+  opacity file: white RGB, its red as A, at the opacity file's asset path
+  (`brick/leaves.a`, output `brick/leaves.a.atex.bin`). The base color
+  factor still tints it.
+- The opacity file and the base color file must have the same dimensions,
+  otherwise the material fails (`opacity map differs in size: leaves.png is
+  512 × 512, leaves.a.png is 256 × 256`).
+- A base color file with alpha of its own (any texel below 255) is warned
+  about, as the opacity file replaces it: `leaves.png has its own alpha,
+  replaced by leaves.a.png`.
+- The opacity file's [`.amod`](textures.md#modifiers) modifiers apply to it
+  before packing, the base color's to the base color.
+- Like an ORM input, the opacity file is not built as a texture by itself,
+  and an [`.amipmap`](mipmaps.md) next to it fails the material (`… is only
+  packed into another texture, which generates its mipmaps`). A base color
+  with an `.amipmap` cannot take an opacity file either (`leaves.png has
+  custom mipmaps, which an opacity map cannot be packed into`), except when
+  the opacity file is the only source (no base color file): then its
+  custom levels' red becomes their alpha, as for level 0.
+- With an opacity file, `alpha_mode` defaults to `"mask"` (see
+  [Defaults](#defaults)); `"blend"` and `"opaque"` can still be set.
+
+### Alpha coverage
+
+A **mask** material's base color texture (alpha from the file's own channel
+or from an opacity file) gets mipmaps that keep its **alpha coverage**: the
+share of texels drawn at the material's `alpha_cutoff`. With plain box
+filtering, cutouts (leaves, grass, fences) thin out or swell at a distance as
+averaged alpha crosses the cutoff; see
+[`textures.md`](textures.md#alpha-coverage) for the rule. A base color
+texture used by two materials with different alpha settings fails, like
+conflicting color spaces.
+
 ## Defaults
 
 | Value                | Default                                     |
@@ -128,7 +174,7 @@ a full mip chain:
 | `height_mode`        | `"parallax"`                                |
 | `height_scale`       | `0.05`                                      |
 | `height_midlevel`    | `0.5`                                       |
-| `alpha_mode`         | `"opaque"`                                  |
+| `alpha_mode`         | `"mask"` with an opacity map, otherwise `"opaque"` |
 | `alpha_cutoff`       | `0.5`                                       |
 | `double_sided`       | `false`                                     |
 
@@ -154,9 +200,12 @@ The material fails, and with it the build (no manifest is written), when:
 - its `.amat` does not parse, has unknown keys, or has values out of range;
 - a `[textures]` path does not exist, is not a texture source, or leaves
   `input`;
-- ORM inputs differ in size;
-- a texture is used in conflicting color spaces or with conflicting
-  `normal_y`;
+- ORM inputs differ in size, or the opacity file and the base color file do;
+- a texture is used in conflicting color spaces, with conflicting
+  `normal_y`, or as a base color with different opacity files or alpha
+  settings (`alpha_mode` `mask` or not, `alpha_cutoff`);
+- an opacity file or its base color has an `.amipmap` (see
+  [Opacity](#opacity));
 - a slot texture fails to decode;
 - it is an old `<name>.mat.toml` (see [above](#old-mattoml-files)).
 
@@ -202,7 +251,8 @@ them to the convention.
 - **Source texture** that belongs to a material gets a **Material** row,
   e.g. `brick/brick.amat.bin (roughness)`. Its **Color** row is the slot's color space;
   for ORM inputs, **Output** shows the ORM texture, e.g.
-  `brick/brick.orm.atex.bin (channel G)`.
+  `brick/brick.orm.atex.bin (channel G)`, and for an opacity file the base
+  color texture, e.g. `brick/leaves.atex.bin (alpha)`.
 - **Compiled material** (Output `*.amat.bin`): every value from the `.amat.bin` file,
   one row each (Base color, Metallic, Roughness, Occlusion, Normal scale,
   Emissive, Height mode, Height scale, Height midlevel, Alpha, Double-sided),
@@ -257,7 +307,7 @@ picker shows and edits them as sRGB, like everywhere else in the GUI.
 ### Textures
 
 The last section, **Textures**, has one row per slot (Base color, Normal,
-Roughness, Metallic, Occlusion, Emissive, Height) with the help line under
+Roughness, Metallic, Occlusion, Emissive, Height, Opacity) with the help line under
 the section title: *Files named `<name>.<suffix>.<ext>` next to the material
 fill their slot by name. Choose another texture to use it instead.*
 
@@ -297,8 +347,10 @@ the canvas 3D view (orbit, zoom and reset as in
   build would use them: base color and emissive as sRGB, the others linear;
   the normal map's green flipped for `normal_y = "dx"`; occlusion, roughness
   and metallic packed into one ORM texture like the build
-  ([ORM packing](#orm-packing)). Each texture is scaled down to at most
-  2048 px on its longer side.
+  ([ORM packing](#orm-packing)); the opacity file's red as the base color's
+  alpha, on white without a base color ([Opacity](#opacity)). Each texture
+  is scaled down to at most 2048 px on its longer side. The shape is drawn
+  with the material's alpha mode (Mask with its cutoff, Blend, Opaque).
 - **Normal scale, occlusion strength and height midlevel** do not change the
   preview: Bevy's standard material has no such values. They are still
   written and built.

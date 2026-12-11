@@ -100,7 +100,8 @@ from the last word back. The first word in this table decides:
 | `ao`, `occlusion`, `occ`, `ambient` | Occlusion |
 | `emissive`, `emission`, `emit`, `glow`, `e` | Emissive |
 | `height`, `displacement`, `disp`, `bump`, `h` | Height |
-| `arm`, `orm`, `rma`, `mra`, `gloss`, `glossiness`, `spec`, `specular`, `opacity`, `alpha`, `mask`, `cavity`, `preview`, `thumb` | Not used (packed or other maps assetc does not take as they are) |
+| `opacity`, `alpha`, `transparency`, `cutout`, `a` | Opacity |
+| `arm`, `orm`, `rma`, `mra`, `gloss`, `glossiness`, `spec`, `specular`, `mask`, `cavity`, `preview`, `thumb` | Not used (packed or other maps assetc does not take as they are) |
 
 - A file whose name is the material name exactly (`brick.jpg`) is the base
   color, as in the [naming convention](materials.md#finding-materials).

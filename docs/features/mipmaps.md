@@ -191,5 +191,7 @@ with an `.amipmap` a **Custom mipmaps** row says how many come from files
 - Custom levels for packed textures (ORM, a custom material's packs),
   atlases, cubemaps and a model's embedded textures.
 - Resizing a level file that is not the level's size, and other filters
-  (Kaiser, alpha coverage) for generated levels.
+  (Kaiser) for generated levels. Alpha coverage is kept only for a mask
+  material's base color (see [`textures.md`](textures.md#alpha-coverage)),
+  not for plain textures or a model's textures.
 - Listing an `.amipmap` nested under its texture in the file browser.

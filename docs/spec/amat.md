@@ -35,7 +35,7 @@ defaults. Unknown keys are rejected; `[[structs]]` and `[values]` hold
 | `height_mode`        | string             | `"parallax"`, `"displacement"`  | `"parallax"`               |
 | `height_scale`       | float              | `>= 0`                          | `0.05`                     |
 | `height_midlevel`    | float              | `0..=1`                         | `0.5`                      |
-| `alpha_mode`         | string             | `"opaque"`, `"mask"`, `"blend"` | `"opaque"`                 |
+| `alpha_mode`         | string             | `"opaque"`, `"mask"`, `"blend"` | `"mask"` with an opacity map, else `"opaque"` |
 | `alpha_cutoff`       | float              | `0..=1`, used by `"mask"`       | `0.5`                      |
 | `double_sided`       | bool               |                                 | `false`                    |
 | `[textures]`         | table              | see below                       | empty                      |
@@ -46,7 +46,7 @@ are accepted where floats are expected (`metallic = 1`).
 ### `[textures]`
 
 Keys are slot names: `base_color`, `normal`, `roughness`, `metallic`,
-`occlusion`, `emissive`, `height`. Values are paths to texture sources:
+`occlusion`, `emissive`, `height`, `opacity`. Values are paths to texture sources:
 
 - relative to the directory holding the `.amat`, `/`-separated;
 - `.` and `..` are allowed but the result must stay inside `input`;
