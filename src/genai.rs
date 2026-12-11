@@ -73,6 +73,9 @@ pub fn generate_texture(openai: &OpenAi, prompt: &str) -> Result<Vec<u8>, String
         "prompt": prompt,
         "n": 1,
         "size": TEXTURE_SIZE,
+        // The prompt asks for black: keep the model from making it transparent.
+        "background": "opaque",
+        "output_format": "png",
     });
     let agent = agent();
     let mut request = agent
@@ -173,7 +176,7 @@ mod tests {
             base_url,
             organization: Some("org-1".into()),
             project: None,
-            image_model: "gpt-image-1".into(),
+            image_model: "gpt-image-2.5-sunburst".into(),
         }
     }
 
@@ -230,7 +233,14 @@ mod tests {
         let body: Value = serde_json::from_str(request.split("\r\n\r\n").last().unwrap()).unwrap();
         assert_eq!(
             body,
-            json!({"model": "gpt-image-1", "prompt": "a rock", "n": 1, "size": "1024x1024"})
+            json!({
+                "model": "gpt-image-2.5-sunburst",
+                "prompt": "a rock",
+                "n": 1,
+                "size": "1024x1024",
+                "background": "opaque",
+                "output_format": "png",
+            })
         );
     }
 

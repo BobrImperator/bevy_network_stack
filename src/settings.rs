@@ -16,7 +16,7 @@ const FILE_NAME: &str = "settings.toml";
 
 pub const OPENAI_KEY_VAR: &str = "OPENAI_API_KEY";
 pub const OPENAI_BASE_URL: &str = "https://api.openai.com/v1";
-pub const OPENAI_IMAGE_MODEL: &str = "gpt-image-1";
+pub const OPENAI_IMAGE_MODEL: &str = "gpt-image-2.5-sunburst";
 
 #[derive(Debug, Default, Clone, PartialEq, Eq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
