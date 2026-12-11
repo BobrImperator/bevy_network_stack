@@ -169,6 +169,8 @@ that can be cropped gets a last group, **Crop**, see [`crop.md`](crop.md).
 | Shape (3D) | Sphere | `globe`                       | radio  | render on a UV sphere         |
 | Shape (3D) | Cylinder | `cylinder`                  | radio  | render on a capped cylinder   |
 | Shape (3D) | Torus | `torus`                        | radio  | render on a torus             |
+| Shape (3D) | Billboard | `rectangle-vertical`       | radio  | render on one upright plane   |
+| Shape (3D) | Cross | `plus`                         | radio  | render on two upright planes crossing |
 | Channels | RGB    | three circles, all filled       | radio  | all channels ([channels](#channels)) |
 | Channels | R      | three circles, red filled       | radio  | red channel only              |
 | Channels | G      | three circles, green filled     | radio  | green channel only            |
@@ -314,6 +316,11 @@ Bevy into the canvas area (below the view bar) behind the egui overlay.
   | Sphere   | UV sphere, radius 0.75, 48 × 24 segments, poles on the vertical axis | U around, V from the top pole (image top) to the bottom pole |
   | Cylinder | radius 0.6, height 1.4, 48 segments, capped        | U around the side, V along the height |
   | Torus    | ring radius 0.6, tube radius 0.25                  | U around the ring, V around the tube  |
+  | Billboard | one upright square, 1.2 units, facing the camera (+Z), through the center | the whole image, upright |
+  | Cross    | two Billboards crossing at right angles on the vertical axis (one facing +Z, one +X), as foliage cards are | the whole image on each, upright |
+
+  A Billboard's plane has a face on each side, so it shows from behind
+  too, mirrored as a thin card would be, whatever the material's culling.
 
 - The shape **rotates** about the vertical axis at 20°/s, except while the
   camera is being orbited or panned (dragged). The rotation continues from where it was. This is

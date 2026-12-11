@@ -314,13 +314,17 @@ fill their slot by name. Choose another texture to use it instead.*
 - The control is a [file picker](gui.md#file-pickers) showing the slot's texture:
   - the `[textures]` path, when the file sets one (label `ACCENT`, with
     Reset);
+  - `None (unset)` (label `ACCENT`, with Reset) when the file sets the slot
+    to `""`: no texture, even when a file by name exists;
   - else the convention file, e.g. `brick.n.jpg (by name)` in `TEXT_WEAK`;
   - else `None` in `TEXT_WEAK`.
 - The list holds **By name** (`brick.n.jpg`, or `None` when there is no
-  such file), which removes the slot's `[textures]` key, then every texture
+  such file), which removes the slot's `[textures]` key; **None (unset)**,
+  which writes `""` for the slot so it has no texture; then every texture
   source (`*.png`, `*.jpg`, `*.jpeg`, `*.tga`) in `input`, as the path from
   the material's folder (`../shared/ao.png`), sorted. Choosing one writes it
   under `[textures]`.
+- **Reset** (`rotate-ccw`) removes the slot's key, back to by name.
 - Hovering the label shows the slot's key and suffix, e.g.
   `normal, by name: <name>.n.<ext>`.
 
@@ -361,7 +365,8 @@ the canvas 3D view (orbit, zoom and reset as in
   canvas shows `<slot>: <reason>` in `TEXT_WEAK` in its bottom-left corner,
   8 px from the edges, one line each. A file that cannot be read shows the default material.
 - **Toolbar** (see [`canvas.md`](canvas.md#toolbar)): the shape group
-  (Box, Sphere, Cylinder, Torus; Sphere by default, remembered for all
+  (Box, Sphere, Cylinder, Torus, Billboard, Cross; see
+  [`canvas.md`](canvas.md#scene); Sphere by default, remembered for all
   materials during the session, apart from the image 3D view's shape), the
   **Motion** group and the color vision group.
 - **Lighting**: a [file picker](gui.md#file-pickers) on a `BG_BAR` card (6 px corners) in the canvas'

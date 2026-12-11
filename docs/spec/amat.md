@@ -50,7 +50,10 @@ Keys are slot names: `base_color`, `normal`, `roughness`, `metallic`,
 
 - relative to the directory holding the `.amat`, `/`-separated;
 - `.` and `..` are allowed but the result must stay inside `input`;
-- the file must exist and be a texture source (`*.png`, `*.jpg`, `*.jpeg`, `*.tga`).
+- the file must exist and be a texture source (`*.png`, `*.jpg`, `*.jpeg`, `*.tga`);
+- or the empty string `""`: the slot has **no texture**, even when a
+  convention file exists for it (it is built, previewed and listed as if
+  there were none).
 
 A key here replaces the convention file for that slot.
 
