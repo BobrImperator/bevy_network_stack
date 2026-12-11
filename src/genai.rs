@@ -1015,6 +1015,36 @@ mod tests {
     }
 
     #[test]
+    fn emissive_stays_color_and_starts_unchecked() {
+        let answer = crate::imagefile::encode_png(&ColorImage {
+            width: 2,
+            height: 2,
+            pixels: [250, 120, 10, 255].repeat(4),
+        })
+        .unwrap();
+        let png = finish_map(&answer, Slot::Emissive, 4, 4).unwrap();
+        let (image, channels) = crate::imagefile::decode(&png, "png").unwrap();
+        assert_eq!(
+            (image.width, channels),
+            (4, crate::imagefile::Channels::Rgb)
+        );
+        assert_eq!(&image.pixels[..3], [250, 120, 10]);
+        assert!(map_prompt(Slot::Emissive).contains("its emissive map"));
+        let checked: Vec<Slot> = MAPS.into_iter().filter(|&s| checked_first(s)).collect();
+        assert_eq!(
+            checked,
+            [
+                Slot::Normal,
+                Slot::Roughness,
+                Slot::Height,
+                Slot::Occlusion,
+                Slot::Metallic
+            ]
+        );
+        assert!(TEXTURE_PROMPT.contains("[A surface or material fills"));
+    }
+
+    #[test]
     fn red_fallback_is_red() {
         let (image, channels) = crate::imagefile::decode(&red_png(4, 2).unwrap(), "png").unwrap();
         assert_eq!(
