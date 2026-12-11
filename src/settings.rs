@@ -235,10 +235,10 @@ pub fn with_openai(text: &str, openai: &OpenAiSettings) -> Result<String, String
     }
     // Comments written above a removed table stay, at the end of the file.
     let mut kept = String::new();
-    if table.is_empty() {
-        if let Some(toml_edit::Item::Table(t)) = providers.remove("openai") {
-            kept += t.decor().prefix().and_then(|p| p.as_str()).unwrap_or("");
-        }
+    if table.is_empty()
+        && let Some(toml_edit::Item::Table(t)) = providers.remove("openai")
+    {
+        kept += t.decor().prefix().and_then(|p| p.as_str()).unwrap_or("");
     }
     if providers.is_empty() {
         doc.remove("providers");
