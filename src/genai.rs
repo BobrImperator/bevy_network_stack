@@ -22,8 +22,10 @@ use crate::settings::{Gemini, OpenAi};
 pub const SUBJECT: &str = "[describe the subject]";
 
 pub const TEXTURE_PROMPT: &str = "Albedo texture of [describe the subject]. Square image, \
-centered on a pure black background, flat even lighting, no shadows, no highlights, \
-no text, no watermark.";
+viewed straight on. A surface or material fills the whole image edge to edge as a seamless \
+tileable texture, with no border or frame. An object that does not cover the whole image is \
+centered on a pure black background, and everything around it is pure black. Flat even \
+lighting, no shadows, no highlights, no text, no watermark.";
 
 /// The `Api-Revision` Gemini's Interactions API is called with.
 const GEMINI_REVISION: &str = "2026-05-20";
