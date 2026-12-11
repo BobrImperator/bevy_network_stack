@@ -57,7 +57,7 @@ API key        [ ••••••••••••••••       ] [eye]
 Base URL       [ https://api.openai.com/v1 ]
 Organization   [                        ]
 Project        [                        ]
-Image model    [ gpt-image-1            ]
+Image model    [ gpt-image-2.5-sunburst ]
 OPENAI_API_KEY is set and is used instead of the key here.
 error line                                  [Cancel] [Save]
 ```
@@ -69,7 +69,7 @@ error line                                  [Cancel] [Save]
   [`[providers.openai]`](../spec/settings.toml.md#providersopenai): a 120 px
   label and a single-line field.
 - Empty fields show the default as hint text (`https://api.openai.com/v1`,
-  `gpt-image-1`) or an example (`sk-...`, `org-...`, `proj_...`).
+  `gpt-image-2.5-sunburst`) or an example (`sk-...`, `org-...`, `proj_...`).
 - **API key** is masked (`•`); the `eye` / `eye-off` button next to it shows
   / hides it.
 - When `OPENAI_API_KEY` is set and not empty, a line under the fields

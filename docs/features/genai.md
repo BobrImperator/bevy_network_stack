@@ -74,12 +74,31 @@ The request: `POST <base_url>/images/generations` with headers
 `OpenAI-Project` when set) and the JSON body
 
 ```json
-{ "model": "<image_model>", "prompt": "<prompt>", "n": 1, "size": "1024x1024" }
+{
+  "model": "<image_model>",
+  "prompt": "<prompt>",
+  "n": 1,
+  "size": "1024x1024",
+  "background": "opaque",
+  "output_format": "png"
+}
 ```
 
-The image is the response's `data[0].b64_json` (base64 PNG), or when only
-`data[0].url` is given, the bytes downloaded from that URL. The request
-times out after 5 minutes.
+following OpenAI's [image generation guide](https://developers.openai.com/api/docs/guides/image-generation)
+and [Image API reference](https://developers.openai.com/api/reference/resources/images/methods/generate):
+the model is always named (the API has no default); `size` keeps the
+texture square; `background: "opaque"` keeps the black background the
+prompt asks for instead of letting the model make it transparent;
+`output_format: "png"` gives a lossless file. `response_format` is not
+sent: GPT image models do not accept it and always answer in base64.
+
+The image is the response's `data[0].b64_json` (base64 PNG). For servers
+that only give `data[0].url` (older OpenAI-compatible ones), the bytes are
+downloaded from that URL. The request times out after 5 minutes.
+
+OpenAI may require [organization verification](https://help.openai.com/en/articles/10910291-api-organization-verification)
+before an account can use GPT image models; its error message then says so
+and is shown as any other failure.
 
 - **Success**: the bytes, which must be a PNG, are written unchanged to
   `<folder>/<name>.png` (failing if the file appeared meanwhile), the dialog

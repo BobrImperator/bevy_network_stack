@@ -33,7 +33,7 @@ and tables are errors, so a typo is reported instead of ignored.
 | `base_url`     | string | `"https://api.openai.com/v1"` | API root, for a proxy or a compatible server. Must start with `http://` or `https://`; a trailing `/` is dropped. |
 | `organization` | string | unset                         | Organization ID (`org-…`), sent as `OpenAI-Organization`. |
 | `project`      | string | unset                         | Project ID (`proj_…`), sent as `OpenAI-Project`. |
-| `image_model`  | string | `"gpt-image-1"`               | Model for [image generation](../features/genai.md#texture). |
+| `image_model`  | string | `"gpt-image-2.5-sunburst"`    | Model for [image generation](../features/genai.md#texture): an OpenAI GPT image model (`gpt-image-2.5-sunburst`, `gpt-image-2.5-flare` for faster images, …) or the one a compatible server names. |
 
 Empty strings count as unset. The provider is **configured** when it has an
 API key, from the file or the environment.
@@ -46,5 +46,5 @@ api_key = "sk-..."
 # base_url = "https://api.openai.com/v1"
 # organization = "org-..."
 # project = "proj_..."
-# image_model = "gpt-image-1"
+# image_model = "gpt-image-2.5-sunburst"
 ```
