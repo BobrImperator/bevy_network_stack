@@ -45,6 +45,14 @@ See [`docs/features/genai.md`](docs/features/genai.md#texture).
 | `Ctrl+Enter` (`Cmd+Enter` on macOS) | Generate in the background and close (when there is no problem) |
 | `Escape`               | Close without generating |
 
+## Generate Material dialog
+
+See [`docs/features/genai.md`](docs/features/genai.md#confirmation).
+
+| Input    | Action |
+|----------|--------|
+| `Escape` | Close without generating |
+
 ## File browser
 
 See [`docs/features/gui.md`](docs/features/gui.md#file-browser) and
