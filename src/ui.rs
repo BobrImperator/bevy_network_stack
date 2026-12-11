@@ -175,6 +175,8 @@ struct UiState {
     timeline: Timeline,
     /// Compiled meshes in 3D (else their chunks), and the chunk shown.
     mesh_in_3d: bool,
+    /// The Maps view of a material instead of its 3D preview.
+    material_maps: bool,
     /// The chosen chunk of the Chunks view, of a compiled mesh or font.
     mesh_chunk: String,
     /// A compiled font shows its atlas, else its chunks.
@@ -734,6 +736,7 @@ impl Default for UiState {
             graph_views: HashMap::new(),
             timeline: Timeline::default(),
             mesh_in_3d: true,
+            material_maps: false,
             font_atlas: true,
             data_filter: String::new(),
             vision: None,
@@ -1128,7 +1131,8 @@ fn shell(
     let shown = Shown::of(state.inspected.as_ref());
     let show_3d = match shown {
         Shown::Image => state.mode == ViewMode::ThreeD,
-        Shown::Environment | Shown::Model | Shown::Material => true,
+        Shown::Environment | Shown::Model => true,
+        Shown::Material => !state.material_maps,
         Shown::CustomMaterial => {
             custom::has_preview(state.inspected.as_ref().and_then(|i| i.custom.as_ref()))
         }
@@ -1189,8 +1193,12 @@ fn shell(
                     Some(usize::from(!state.font_atlas)),
                     true,
                 ),
+                Shown::Material => (
+                    &["3D", "Maps"],
+                    Some(usize::from(state.material_maps)),
+                    true,
+                ),
                 Shown::Environment
-                | Shown::Material
                 | Shown::Specimen
                 | Shown::Model
                 | Shown::Data
@@ -1212,6 +1220,7 @@ fn shell(
                     Shown::Lut => state.lut.view = LutView::ALL[i],
                     Shown::Pack => state.pack_view = PackView::ALL[i],
                     Shown::CompiledMesh => state.mesh_in_3d = i == 0,
+                    Shown::Material => state.material_maps = i == 1,
                     Shown::CompiledFont => state.font_atlas = i == 0,
                     Shown::CompiledAnimation => state.anim_chunks = i == 1,
                     _ => state.mode = ViewMode::ALL[i],
@@ -1238,6 +1247,11 @@ fn shell(
                         && let Some(output) = project.output_dir()
                     {
                         reveal(state, &output, &output.join(entry));
+                    }
+                }
+                (Shown::Material, _) if state.material_maps => {
+                    if let Some(inspected) = state.inspected.as_mut() {
+                        material_edit::canvas_material_maps(ui, rect, inspected);
                     }
                 }
                 (Shown::Material, _) => {

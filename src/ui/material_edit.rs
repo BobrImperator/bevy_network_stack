@@ -22,6 +22,17 @@ use crate::vision::Vision;
 
 /// Longest side of a preview texture.
 const MAX_SIDE: u32 = 2048;
+/// Longest side of a map in the Maps view.
+const TILE_SIDE: u32 = 1024;
+
+/// One map of the Maps view: its source file as it is; see docs/features/materials.md#maps-view.
+pub struct MapTile {
+    slot: Slot,
+    /// As written in `[textures]`, or the file by name.
+    file: String,
+    /// Opaque, at most `TILE_SIDE`; or why the file cannot be read.
+    image: Result<Image, String>,
+}
 
 /// What the editor and preview of an `.amat` need, read off the UI thread.
 pub struct PreparedMaterial {
@@ -34,6 +45,7 @@ pub struct PreparedMaterial {
     lights: Vec<String>,
     textures: MaterialTextures,
     problems: Vec<String>,
+    tiles: Vec<MapTile>,
 }
 
 /// Reads `file` (an `.amat` in `input`) and decodes its textures; also the faces of `light`
@@ -79,7 +91,9 @@ pub fn prepare(
         .filter(|p| crate::hdr::is_hdr(p))
         .filter_map(|p| build::relative(input, p).ok())
         .collect();
-    let textures = textures(dir, &source, &convention, &mut problems);
+    let mut tiles = Vec::new();
+    let textures = textures(dir, &source, &convention, &mut problems, &mut tiles);
+    tiles.sort_by_key(|t| Slot::ALL.iter().position(|s| *s == t.slot));
     let prepared = PreparedMaterial {
         source,
         convention,
@@ -87,6 +101,7 @@ pub fn prepare(
         lights,
         textures,
         problems,
+        tiles,
     };
     (Ok(prepared), faces)
 }
@@ -153,19 +168,33 @@ fn walk(dir: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
-/// The slots' textures as the build would use them; what cannot be used goes to `problems`.
+/// The slots' textures as the build would use them; what cannot be used goes to `problems`,
+/// each file read to `tiles` too.
 pub(super) fn textures(
     dir: &Path,
     source: &Source,
     convention: &BTreeMap<Slot, String>,
     problems: &mut Vec<String>,
+    tiles: &mut Vec<MapTile>,
 ) -> MaterialTextures {
     let mut load = |slot: Slot| {
         let file = source
             .textures
             .file(slot, convention.get(&slot).map(String::as_str))?;
-        match build::load_source(&dir.join(file)) {
-            Ok((image, _)) => Some(image),
+        let loaded = build::load_source(&dir.join(file)).map(|(image, _)| image);
+        tiles.push(MapTile {
+            slot,
+            file: file.to_owned(),
+            image: loaded.as_ref().map_err(Clone::clone).map(|image| {
+                let mut tile = crate::inspect::fit_within(image.clone(), TILE_SIDE);
+                for pixel in tile.texels_mut() {
+                    pixel[3] = 255;
+                }
+                tile
+            }),
+        });
+        match loaded {
+            Ok(image) => Some(image),
             Err(e) => {
                 problems.push(format!("{}: {file}: {e}", slot.name()));
                 None
@@ -268,6 +297,9 @@ pub struct MaterialEdit {
     textures: Option<MaterialTextures>,
     picker: Picker,
     picking: Option<Picking>,
+    tiles: Vec<MapTile>,
+    /// `tiles` uploaded, once the Maps view shows them.
+    tile_textures: Option<Vec<Option<egui::TextureHandle>>>,
 }
 
 impl MaterialEdit {
@@ -288,6 +320,7 @@ impl MaterialEdit {
             lights,
             textures,
             problems,
+            tiles,
         } = prepared;
         let (edit, picker, picking) = match kept {
             Some(k) if k.saved == source => (k.edit, k.picker, k.picking),
@@ -304,6 +337,8 @@ impl MaterialEdit {
             textures: Some(textures),
             picker,
             picking,
+            tiles,
+            tile_textures: None,
         }
     }
 
@@ -800,6 +835,130 @@ fn textures_section(ui: &mut Ui, edit: &mut MaterialEdit) {
             }
         }
     });
+}
+
+/// The material's maps side by side; see docs/features/materials.md#maps-view.
+pub fn canvas_material_maps(ui: &mut Ui, rect: Rect, inspected: &mut Inspected) {
+    let painter = ui.painter_at(rect);
+    let edit = match &mut inspected.material {
+        Some(Ok(edit)) => edit,
+        Some(Err(e)) => {
+            let e = e.clone();
+            painter.text(
+                rect.center(),
+                Align2::CENTER_CENTER,
+                e,
+                FontId::proportional(14.0),
+                TEXT_WEAK,
+            );
+            return;
+        }
+        None => return,
+    };
+    if edit.tiles.is_empty() {
+        painter.text(
+            rect.center(),
+            Align2::CENTER_CENTER,
+            "No maps",
+            FontId::proportional(14.0),
+            TEXT_WEAK,
+        );
+        return;
+    }
+    let ctx = ui.ctx().clone();
+    let textures = edit.tile_textures.get_or_insert_with(|| {
+        edit.tiles
+            .iter()
+            .map(|tile| {
+                let image = tile.image.as_ref().ok()?;
+                let size = [image.width as usize, image.height as usize];
+                let color = egui::ColorImage::from_rgba_unmultiplied(size, &image.pixels);
+                Some(ctx.load_texture(
+                    format!("amat_map_{}", tile.slot.name()),
+                    color,
+                    egui::TextureOptions::LINEAR,
+                ))
+            })
+            .collect()
+    });
+    let grid = map_grid(rect.shrink(16.0), edit.tiles.len());
+    for ((tile, texture), cell) in edit.tiles.iter().zip(textures.iter()).zip(grid) {
+        match (texture, &tile.image) {
+            (Some(texture), _) => {
+                let size = texture.size_vec2();
+                let fit = (cell.width() / size.x).min(cell.width() / size.y);
+                let shown = Rect::from_center_size(cell.center(), size * fit);
+                let uv = Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0));
+                painter.image(texture.id(), shown, uv, egui::Color32::WHITE);
+            }
+            (None, Err(e)) => {
+                painter.text(
+                    cell.center(),
+                    Align2::CENTER_CENTER,
+                    e,
+                    FontId::proportional(13.0),
+                    TEXT_WEAK,
+                );
+            }
+            (None, Ok(_)) => {}
+        }
+        let below = |row: f32, text: &str, color| {
+            let galley = painter.layout(
+                text.to_owned(),
+                FontId::proportional(13.0),
+                color,
+                cell.width(),
+            );
+            let mut job = (*galley.job).clone();
+            job.wrap.max_rows = 1;
+            job.wrap.break_anywhere = true;
+            let galley = painter.fonts_mut(|f| f.layout_job(job));
+            painter.galley(
+                cell.left_bottom() + vec2(0.0, 4.0 + row * 18.0),
+                galley,
+                color,
+            );
+        };
+        below(0.0, tile.slot.label(), TEXT);
+        below(1.0, &tile.file, TEXT_WEAK);
+    }
+    let problems = &edit.problems;
+    for (i, problem) in problems.iter().rev().enumerate() {
+        painter.text(
+            rect.left_bottom() + vec2(8.0, -8.0 - 18.0 * i as f32),
+            Align2::LEFT_BOTTOM,
+            problem,
+            FontId::proportional(13.0),
+            TEXT_WEAK,
+        );
+    }
+}
+
+/// The square image cells of `n` maps in `area`: three columns (fewer with fewer maps), each
+/// cell with two 18 px label lines below it, 12 px gaps, centered.
+fn map_grid(area: Rect, n: usize) -> Vec<Rect> {
+    const GAP: f32 = 12.0;
+    const LABELS: f32 = 4.0 + 2.0 * 18.0;
+    let cols = n.clamp(1, 3);
+    let rows = n.div_ceil(cols).max(1);
+    let (c, r) = (cols as f32, rows as f32);
+    let side = ((area.width() - GAP * (c - 1.0)) / c)
+        .min((area.height() - GAP * (r - 1.0)) / r - LABELS)
+        .max(1.0);
+    let total = vec2(
+        side * c + GAP * (c - 1.0),
+        (side + LABELS) * r + GAP * (r - 1.0),
+    );
+    let origin = area.center() - total / 2.0;
+    (0..n)
+        .map(|i| {
+            let (col, row) = ((i % cols) as f32, (i / cols) as f32);
+            Rect::from_min_size(
+                origin + vec2(col * (side + GAP), row * (side + LABELS + GAP)),
+                vec2(side, side),
+            )
+        })
+        .collect()
 }
 
 /// The material on a shape in 3D, lit by `light`; returns a newly chosen light. See

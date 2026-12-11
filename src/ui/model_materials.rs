@@ -298,7 +298,7 @@ fn assigned_look(file: &Path, column: Option<&[[u8; 4]]>) -> Option<ModelLook> {
     let name = name.strip_suffix(crate::material::SOURCE_SUFFIX)?;
     let convention = convention(dir, name);
     let mut problems = Vec::new();
-    let mut textures = textures(dir, &source, &convention, &mut problems);
+    let mut textures = textures(dir, &source, &convention, &mut problems, &mut Vec::new());
     let maps: Vec<Slot> = Slot::ALL
         .into_iter()
         .filter(|&s| {
