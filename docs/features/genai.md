@@ -32,8 +32,8 @@ Quality  [ auto  v ]
 Prompt
 +---------------------------------------------------------+
 | Albedo texture of [describe the subject]. Square image,  |
-| centered on a pure black background, flat even lighting, |
-| no shadows, no highlights, no text, no watermark.        |
+| viewed straight on. A surface or material fills the      |
+| whole image edge to edge as a seamless tileable texture… |
 +---------------------------------------------------------+
 problems                                [Cancel] [Generate]
 ```
@@ -44,9 +44,16 @@ problems                                [Cancel] [Generate]
 - **Prompt**: a multi-line field (8 rows, scrolling when longer), prefilled
   with the template:
 
-  > Albedo texture of [describe the subject]. Square image, centered on a
-  > pure black background, flat even lighting, no shadows, no highlights,
-  > no text, no watermark.
+  > Albedo texture of [describe the subject]. Square image, viewed straight
+  > on. A surface or material fills the whole image edge to edge as a
+  > seamless tileable texture, with no border or frame. An object that does
+  > not cover the whole image is centered on a pure black background, and
+  > everything around it is pure black. Flat even lighting, no shadows, no
+  > highlights, no text, no watermark.
+
+  So a surface (rock, bark, tiles) comes back filling the square, and an
+  object (a leaf, a sign) on black, the background the
+  [material maps' prompts](#prompts) expect around a subject.
 
   The user replaces `[describe the subject]` with what to generate and may
   change the rest.
