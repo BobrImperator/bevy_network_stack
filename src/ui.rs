@@ -54,6 +54,7 @@ mod crop;
 mod curve;
 mod custom;
 mod data;
+mod gen_texture;
 mod graph;
 mod make_atlas;
 mod make_material;
@@ -122,6 +123,8 @@ struct UiState {
     make_material: Option<crate::groups::MaterialPlan>,
     /// The Make Atlas dialog, open; see docs/features/groups.md#make-atlas.
     make_atlas: Option<crate::groups::AtlasPlan>,
+    /// The Generate Texture dialog, open; see docs/features/genai.md#texture.
+    gen_texture: Option<gen_texture::GenTexture>,
     /// An Input row being dragged to a folder.
     tree_drag: Option<TreeDrag>,
     /// A failed file operation, shown in the status bar until the next operation or build.
@@ -690,6 +693,7 @@ impl Default for UiState {
             marked: Vec::new(),
             make_material: None,
             make_atlas: None,
+            gen_texture: None,
             tree_drag: None,
             notice: None,
             canvas_options: HashMap::new(),
@@ -1492,6 +1496,7 @@ fn shell(
     confirm_delete(&ctx, &mut state, &project);
     make_material_dialog(&ctx, &mut state, &project);
     make_atlas_dialog(&ctx, &mut state, &project);
+    gen_texture_dialog(&ctx, &mut state, &project);
     if state.licenses {
         state.licenses = licenses_dialog(&ctx);
     }
@@ -2477,6 +2482,7 @@ fn left_sidebar(ui: &mut Ui, state: &mut UiState, project: &Project, trees: &Fil
                 && state.confirm_delete.is_none()
                 && state.make_material.is_none()
                 && state.make_atlas.is_none()
+                && state.gen_texture.is_none()
                 && state.config.is_none()
                 && !state.licenses
                 && !ui.ctx().egui_wants_keyboard_input();
@@ -2648,6 +2654,9 @@ fn left_sidebar(ui: &mut Ui, state: &mut UiState, project: &Project, trees: &Fil
                     let order = |f: &PathBuf| rows.iter().position(|r| r.path == *f);
                     files.sort_by_key(order);
                     state.make_atlas = Some(crate::groups::AtlasPlan::new(files));
+                }
+                Some(TreeAction::GenTexture(dir)) => {
+                    state.gen_texture = Some(gen_texture::GenTexture::new(dir));
                 }
                 Some(TreeAction::Op(op)) => apply_file_op(state, project, op),
                 None => {}
@@ -2946,6 +2955,8 @@ enum TreeAction {
     Extend(PathBuf),
     /// Make Material… on these files.
     MakeMaterial(Vec<PathBuf>),
+    /// Opens the Generate Texture dialog for a folder.
+    GenTexture(PathBuf),
     /// Make Atlas… on these files.
     MakeAtlas(Vec<PathBuf>),
     Op(FileOp),
@@ -3049,6 +3060,14 @@ fn create_items(ui: &mut Ui, dir: &Path, action: &mut Option<TreeAction>) {
             *action = Some(TreeAction::Op(FileOp::NewData(dir.to_path_buf())));
             ui.close();
         }
+    });
+    // See docs/features/genai.md#menu.
+    ui.menu_button(RichText::new("GenAI").size(14.0).color(TEXT), |ui| {
+        if menu_item(ui, "Texture…", None).clicked() {
+            *action = Some(TreeAction::GenTexture(dir.to_path_buf()));
+            ui.close();
+        }
+        menu_row(ui, "Material", None, false).on_hover_text("Coming soon");
     });
 }
 
@@ -3730,6 +3749,36 @@ fn make_material_dialog(ctx: &egui::Context, state: &mut UiState, project: &Proj
             Err(e) => format!("Make Material failed: {e}"),
         },
     );
+}
+
+/// The Generate Texture dialog and what a generated texture does; see
+/// docs/features/genai.md#texture.
+fn gen_texture_dialog(ctx: &egui::Context, state: &mut UiState, project: &Project) {
+    let Some(input) = project.input_dir() else {
+        state.gen_texture = None;
+        return;
+    };
+    let Some(dialog) = &mut state.gen_texture else {
+        return;
+    };
+    match gen_texture::show(ctx, dialog, &input) {
+        gen_texture::End::Open => {}
+        gen_texture::End::Cancel => state.gen_texture = None,
+        gen_texture::End::Done(path) => {
+            state.gen_texture = None;
+            if let Some(dir) = path.parent() {
+                state.open.insert(dir.to_path_buf());
+            }
+            state.rescan = true;
+            let name = path
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            select(state, Location::Input, path);
+            state.tree_scroll = true;
+            state.notice = Some(format!("Generated {name}"));
+        }
+    }
 }
 
 /// The Make Atlas dialog and what accepting it does; see docs/features/groups.md#make-atlas.

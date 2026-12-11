@@ -21,6 +21,7 @@ mod distance_map;
 mod enrich;
 mod fileops;
 mod font;
+mod genai;
 mod gizmo;
 mod gradient;
 mod graph_layout;

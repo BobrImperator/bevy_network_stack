@@ -38,6 +38,9 @@ serde_json = { version = "1.0.154", features = ["preserve_order"] }
 toml = "1.1.8"
 toml_edit = "0.25.17"
 ttf-parser = "0.25.1"
+# HTTP for GenAI (docs/features/genai.md): rustls with graviola, pure Rust, nothing built from C.
+ureq = { version = "3.6.0", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots", "json"] }
+rustls-graviola = "0.4.6"
 
 [dependencies.bevy]
 version = "0.20.1"

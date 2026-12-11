@@ -2,9 +2,6 @@
 //! by every project. See docs/features/user-settings.md and
 //! docs/spec/settings.toml.md.
 
-// Groundwork: no feature reads the settings yet.
-#![allow(dead_code)]
-
 use std::fmt;
 use std::fs;
 use std::io;
@@ -19,6 +16,7 @@ const FILE_NAME: &str = "settings.toml";
 
 pub const OPENAI_KEY_VAR: &str = "OPENAI_API_KEY";
 pub const OPENAI_BASE_URL: &str = "https://api.openai.com/v1";
+pub const OPENAI_IMAGE_MODEL: &str = "gpt-image-1";
 
 #[derive(Debug, Default, Clone, PartialEq, Eq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -40,6 +38,7 @@ pub struct OpenAiSettings {
     pub base_url: Option<String>,
     pub organization: Option<String>,
     pub project: Option<String>,
+    pub image_model: Option<String>,
 }
 
 impl fmt::Debug for OpenAiSettings {
@@ -49,6 +48,7 @@ impl fmt::Debug for OpenAiSettings {
             .field("base_url", &self.base_url)
             .field("organization", &self.organization)
             .field("project", &self.project)
+            .field("image_model", &self.image_model)
             .finish()
     }
 }
@@ -61,6 +61,7 @@ pub struct OpenAi {
     pub base_url: String,
     pub organization: Option<String>,
     pub project: Option<String>,
+    pub image_model: String,
 }
 
 impl fmt::Debug for OpenAi {
@@ -70,6 +71,7 @@ impl fmt::Debug for OpenAi {
             .field("base_url", &self.base_url)
             .field("organization", &self.organization)
             .field("project", &self.project)
+            .field("image_model", &self.image_model)
             .finish()
     }
 }
@@ -172,6 +174,9 @@ impl Settings {
                 .to_owned(),
             organization: nonempty(&file.organization).map(str::to_owned),
             project: nonempty(&file.project).map(str::to_owned),
+            image_model: nonempty(&file.image_model)
+                .unwrap_or(OPENAI_IMAGE_MODEL)
+                .to_owned(),
         })
     }
 }
@@ -232,6 +237,7 @@ mod tests {
         assert_eq!(openai.base_url, "http://localhost:8080/v1");
         assert_eq!(openai.organization.as_deref(), Some("org-1"));
         assert_eq!(openai.project, None);
+        assert_eq!(openai.image_model, OPENAI_IMAGE_MODEL);
     }
 
     #[test]

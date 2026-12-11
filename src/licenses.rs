@@ -22,7 +22,7 @@ const fn project(
     }
 }
 
-pub const PROJECTS: [Project; 28] = [
+pub const PROJECTS: [Project; 32] = [
     project("Lucide", "icons", "ISC", "lucide.dev"),
     project(
         "Ubuntu",
@@ -181,6 +181,30 @@ pub const PROJECTS: [Project; 28] = [
         "CC0-1.0 or Apache-2.0",
         "github.com/BLAKE3-team/BLAKE3",
     ),
+    project(
+        "ureq",
+        "HTTP requests to AI services",
+        "MIT or Apache-2.0",
+        "github.com/algesten/ureq",
+    ),
+    project(
+        "rustls",
+        "TLS",
+        "Apache-2.0 or ISC or MIT",
+        "github.com/rustls/rustls",
+    ),
+    project(
+        "graviola",
+        "TLS cryptography, pure Rust",
+        "Apache-2.0 or ISC or MIT-0",
+        "github.com/ctz/graviola",
+    ),
+    project(
+        "webpki-roots",
+        "trusted certificates",
+        "CDLA-Permissive-2.0",
+        "github.com/rustls/webpki-roots",
+    ),
 ];
 
 #[cfg(test)]
@@ -196,6 +220,7 @@ mod tests {
             match name {
                 "egui_extras" => "egui",
                 "naga" => "wgpu",
+                "rustls-graviola" => "graviola",
                 "serde" | "serde_json" | "toml" | "toml_edit" => "serde and toml",
                 other => other,
             }
