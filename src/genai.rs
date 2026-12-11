@@ -552,6 +552,170 @@ mod tests {
         (url, handle)
     }
 
+    /// Reads one request from `stream`: its head and body.
+    fn read_request(stream: &std::net::TcpStream) -> (String, String) {
+        let mut reader = BufReader::new(stream.try_clone().unwrap());
+        let (mut head, mut length) = (String::new(), 0);
+        loop {
+            let mut line = String::new();
+            reader.read_line(&mut line).unwrap();
+            if let Some(v) = line.to_ascii_lowercase().strip_prefix("content-length:") {
+                length = v.trim().parse().unwrap();
+            }
+            if line == "\r\n" {
+                break;
+            }
+            head += &line;
+        }
+        let mut content = vec![0; length];
+        reader.read_exact(&mut content).unwrap();
+        (head, String::from_utf8(content).unwrap())
+    }
+
+    /// Answers `count` requests, each on its own thread, with what `answer` gives for its body.
+    fn serve_each(
+        count: usize,
+        answer: fn(&Value) -> (&'static str, String),
+    ) -> (String, thread::JoinHandle<Vec<Value>>) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/v1", listener.local_addr().unwrap());
+        let handle = thread::spawn(move || {
+            let handlers: Vec<_> = (0..count)
+                .map(|_| {
+                    let (mut stream, _) = listener.accept().unwrap();
+                    thread::spawn(move || {
+                        let (head, body) = read_request(&stream);
+                        assert!(head.starts_with("POST /v1/images/edits "), "{head}");
+                        let body: Value = serde_json::from_str(&body).unwrap();
+                        let (status, reply) = answer(&body);
+                        write!(
+                            stream,
+                            "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{reply}",
+                            reply.len()
+                        )
+                        .unwrap();
+                        body
+                    })
+                })
+                .collect();
+            handlers.into_iter().map(|h| h.join().unwrap()).collect()
+        });
+        (url, handle)
+    }
+
+    fn png_answer(image: &ColorImage) -> String {
+        let png = crate::imagefile::encode_png(image).unwrap();
+        let b64 = base64::engine::general_purpose::STANDARD.encode(png);
+        format!(r#"{{"data":[{{"b64_json":"{b64}"}}]}}"#)
+    }
+
+    #[test]
+    fn generates_material_maps_at_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let albedo = dir.path().join("rock.png");
+        let color = ColorImage {
+            width: 3000,
+            height: 1000,
+            pixels: [200, 100, 50, 255].repeat(3000 * 1000),
+        };
+        crate::imagefile::write_png(&albedo, &color).unwrap();
+        let (url, server) = serve_each(3, |body| {
+            let prompt = body["prompt"].as_str().unwrap();
+            if prompt.contains("Grayscale metallic") {
+                return (
+                    "500 Internal Server Error",
+                    r#"{"error":{"message":"busy"}}"#.into(),
+                );
+            }
+            let answer = ColorImage {
+                width: 1536,
+                height: 1024,
+                pixels: [10, 200, 30, 255].repeat(1536 * 1024),
+            };
+            ("200 OK", png_answer(&answer))
+        });
+        let maps = vec![Slot::Normal, Slot::Roughness, Slot::Metallic];
+        let job = Job::material(openai(url), albedo.clone(), maps);
+        let start = std::time::Instant::now();
+        let outcomes = loop {
+            if let Some(o) = job.finished() {
+                break o;
+            }
+            assert!(start.elapsed().as_secs() < 60);
+            thread::sleep(std::time::Duration::from_millis(20));
+        };
+        let bodies = server.join().unwrap();
+        for body in &bodies {
+            assert_eq!(body["size"], "1536x1024");
+            assert_eq!(body["background"], "opaque");
+            let image = body["images"][0]["image_url"].as_str().unwrap();
+            let png = base64::engine::general_purpose::STANDARD
+                .decode(image.strip_prefix("data:image/png;base64,").unwrap())
+                .unwrap();
+            let (sent, _) = crate::imagefile::decode(&png, "png").unwrap();
+            assert_eq!((sent.width, sent.height), (1536, 512));
+        }
+        let errors: Vec<Option<&str>> = outcomes.iter().map(|o| o.error.as_deref()).collect();
+        assert_eq!(errors, [None, None, Some("busy")]);
+        assert!(outcomes.iter().all(|o| o.written));
+        let read = |name: &str| crate::imagefile::read(&dir.path().join(name)).unwrap();
+        let (normal, channels) = read("rock.n.png");
+        assert_eq!((normal.width, normal.height), (3000, 1000));
+        assert_eq!(channels, crate::imagefile::Channels::Rgb);
+        assert_eq!(&normal.pixels[..3], [10, 200, 30]);
+        let (rough, channels) = read("rock.r.png");
+        assert_eq!(
+            (rough.width, channels),
+            (3000, crate::imagefile::Channels::Gray)
+        );
+        let (metal, _) = read("rock.m.png");
+        assert_eq!(&metal.pixels[..3], [255, 0, 0]);
+        assert_eq!((metal.width, metal.height), (3000, 1000));
+    }
+
+    #[test]
+    fn names_and_skips_maps() {
+        let dir = tempfile::tempdir().unwrap();
+        let albedo = dir.path().join("brick.jpg");
+        assert_eq!(
+            map_path(&albedo, Slot::Occlusion),
+            dir.path().join("brick.ao.png")
+        );
+        fs::write(dir.path().join("brick.n.tga"), "").unwrap();
+        fs::write(dir.path().join("brick.r.txt"), "").unwrap();
+        assert!(map_exists(&albedo, Slot::Normal));
+        assert!(!map_exists(&albedo, Slot::Roughness));
+        assert_eq!(request_size(100, 100), "1024x1024");
+        assert_eq!(request_size(100, 200), "1024x1536");
+        let prompt = map_prompt(Slot::Normal);
+        assert!(
+            prompt.starts_with("The attached image is the albedo"),
+            "{prompt}"
+        );
+        assert!(
+            prompt.contains("its normal map") && prompt.contains("OpenGL"),
+            "{prompt}"
+        );
+        assert!(map_prompt(Slot::Occlusion).contains("its occlusion map"));
+    }
+
+    #[test]
+    fn red_fallback_is_red() {
+        let (image, channels) = crate::imagefile::decode(&red_png(4, 2).unwrap(), "png").unwrap();
+        assert_eq!(
+            (image.width, image.height, channels),
+            (4, 2, crate::imagefile::Channels::Rgb)
+        );
+        assert!(
+            image
+                .pixels
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .all(|p| *p == [255, 0, 0, 255])
+        );
+    }
+
     #[test]
     fn generates_a_png() {
         let png = [PNG_MAGIC, b"rest"].concat();
