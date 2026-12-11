@@ -3362,6 +3362,40 @@ mod tests {
     }
 
     #[test]
+    fn cards_face_both_sides_upright() {
+        let mesh = cards(2.0, &[(Vec3::Z, Vec3::X), (Vec3::X, Vec3::NEG_Z)]);
+        let positions = mesh
+            .attribute(Mesh::ATTRIBUTE_POSITION)
+            .unwrap()
+            .as_float3()
+            .unwrap();
+        let normals = mesh
+            .attribute(Mesh::ATTRIBUTE_NORMAL)
+            .unwrap()
+            .as_float3()
+            .unwrap();
+        let Some(Indices::U32(indices)) = mesh.indices() else {
+            panic!("no indices");
+        };
+        // Two planes, each a face per side: 8 triangles.
+        assert_eq!(indices.len(), 24);
+        for triangle in indices.as_chunks::<3>().0 {
+            let [a, b, c] = triangle.map(|i| Vec3::from(positions[i as usize]));
+            // Counter-clockwise seen from the side the normal points to.
+            let normal = Vec3::from(normals[triangle[0] as usize]);
+            assert!((b - a).cross(c - a).dot(normal) > 0.0, "{triangle:?}");
+        }
+        let Some(bevy::mesh::VertexAttributeValues::Float32x2(uvs)) =
+            mesh.attribute(Mesh::ATTRIBUTE_UV_0)
+        else {
+            panic!("no uvs");
+        };
+        for (uv, p) in uvs.iter().zip(positions) {
+            assert_eq!(uv[1] == 0.0, p[1] > 0.0);
+        }
+    }
+
+    #[test]
     fn cube_faces_wind_outward_and_stand_upright() {
         let mesh = cube(2.0);
         let positions = mesh

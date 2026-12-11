@@ -3051,6 +3051,24 @@ mod tests {
     }
 
     #[test]
+    fn unset_slots_drop_their_file_by_name() {
+        let dir = tempfile::tempdir().unwrap();
+        let (input, output) = (dir.path().join("assets"), dir.path().join("build"));
+        crate::imagefile::tests::png(
+            &input.join("wall/wall.n.png"),
+            &Image::filled(1, 1, [128, 128, 255, 255]),
+        );
+        fs::write(input.join("wall/wall.amat"), "[textures]\nnormal = \"\"\n").unwrap();
+
+        let outcome = run(&input, &output, &rgba()).unwrap();
+        assert!(outcome.failures.is_empty(), "{:?}", outcome.failures);
+        let m = material::decode(&fs::read(output.join("wall/wall.amat.bin")).unwrap()).unwrap();
+        assert_eq!(m.textures, material::TextureIds::default());
+        // The file is a plain texture again.
+        assert!(output.join("wall/wall.n.atex.bin").is_file());
+    }
+
+    #[test]
     fn material_failures() {
         let cases: [(&[(&str, &str)], &str); 5] = [
             (&[("m.amat", "roughness = 2.0")], "out of range"),

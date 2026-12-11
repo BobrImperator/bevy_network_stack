@@ -592,6 +592,26 @@ mod tests {
     }
 
     #[test]
+    fn unset_textures_have_no_file() {
+        let s = Source::parse("[textures]\nnormal = \"\"\nheight = \"h.png\"").unwrap();
+        assert_eq!(s.textures.file(Slot::Normal, Some("brick.n.png")), None);
+        assert_eq!(
+            s.textures.file(Slot::Height, Some("brick.h.png")),
+            Some("h.png")
+        );
+        assert_eq!(
+            s.textures.file(Slot::Opacity, Some("brick.a.png")),
+            Some("brick.a.png")
+        );
+        let written = s.to_toml();
+        assert!(written.contains("normal = \"\""), "{written}");
+        assert_eq!(
+            Source::parse(&written).unwrap().textures.get(Slot::Normal),
+            Some("")
+        );
+    }
+
+    #[test]
     fn parses_scalars_and_textures() {
         let s = Source::parse(
             r#"
