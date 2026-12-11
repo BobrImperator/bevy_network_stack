@@ -4987,20 +4987,19 @@ fn grid_section(ui: &mut Ui, file: &mut impl GridFile) {
         |ui| {
             // A change that leaves too few cells is undone, so the file stays valid.
             let before = file.grid();
-            let [width, height, ..] = before;
+            let [width, height, cell_width, cell_height] = before;
             let ([w, h, cw, ch], layout) = file.grid_mut();
+            // Resizing the image never resizes the cells; see
+            // docs/features/gradients.md#parameters-tab.
             let fields = [
-                ("Width", w, 4096),
-                ("Height", h, 4096),
-                ("Cell width", cw, width),
-                ("Cell height", ch, height),
+                ("Width", w, cell_width..=4096),
+                ("Height", h, cell_height..=4096),
+                ("Cell width", cw, 1..=width),
+                ("Cell height", ch, 1..=height),
             ];
-            for (label, value, max) in fields {
+            for (label, value, range) in fields {
                 prop_row(ui, label, |ui, width| {
-                    ui.add_sized(
-                        vec2(width, 22.0),
-                        egui::DragValue::new(value).range(1..=max),
-                    );
+                    ui.add_sized(vec2(width, 22.0), egui::DragValue::new(value).range(range));
                 });
             }
             prop_row(ui, "Layout", |ui, width| {
@@ -5015,8 +5014,8 @@ fn grid_section(ui: &mut Ui, file: &mut impl GridFile) {
                     });
             });
             let ([w, h, cw, ch], _) = file.grid_mut();
-            *cw = (*cw).min(*w);
-            *ch = (*ch).min(*h);
+            *w = (*w).max(*cw);
+            *h = (*h).max(*ch);
             if file.validate().is_err() {
                 let ([w, h, cw, ch], _) = file.grid_mut();
                 [*w, *h, *cw, *ch] = before;
