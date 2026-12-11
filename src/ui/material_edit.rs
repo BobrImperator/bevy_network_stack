@@ -163,8 +163,7 @@ pub(super) fn textures(
     let mut load = |slot: Slot| {
         let file = source
             .textures
-            .get(slot)
-            .or(convention.get(&slot).map(String::as_str))?;
+            .file(slot, convention.get(&slot).map(String::as_str))?;
         match build::load_source(&dir.join(file)) {
             Ok((image, _)) => Some(image),
             Err(e) => {
@@ -312,7 +311,11 @@ impl MaterialEdit {
     fn maps(&self) -> Vec<Slot> {
         Slot::ALL
             .into_iter()
-            .filter(|s| self.edit.textures.get(*s).is_some() || self.convention.contains_key(s))
+            .filter(|&s| {
+                (self.edit.textures)
+                    .file(s, self.convention.get(&s).map(String::as_str))
+                    .is_some()
+            })
             .collect()
     }
 
@@ -728,6 +731,10 @@ fn to_linear(rgba: [u8; 4], before: [f32; 4]) -> [f32; 4] {
     })
 }
 
+/// The texture picker's entry for a slot without a texture; see
+/// docs/features/materials.md#textures.
+const UNSET: &str = "None (unset)";
+
 fn textures_section(ui: &mut Ui, edit: &mut MaterialEdit) {
     section(ui, "Textures", |ui| {
         help_line(
@@ -738,7 +745,8 @@ fn textures_section(ui: &mut Ui, edit: &mut MaterialEdit) {
             let set = edit.edit.textures.get(slot).map(str::to_owned);
             let by_name = edit.convention.get(&slot);
             let by_name_text = by_name.map_or("None".to_owned(), |f| format!("{f} (by name)"));
-            let shown = match &set {
+            let shown = match set.as_deref() {
+                Some("") => RichText::new(UNSET).color(TEXT),
                 Some(path) => RichText::new(path).color(TEXT),
                 None => RichText::new(&by_name_text).color(TEXT_WEAK),
             };
@@ -755,7 +763,10 @@ fn textures_section(ui: &mut Ui, edit: &mut MaterialEdit) {
                 |ui, _| {
                     let width = (ui.available_width() - 32.0).max(24.0);
                     fixed(ui, width, |ui| {
-                        let files: Vec<&str> = edit.choices.iter().map(String::as_str).collect();
+                        let files: Vec<&str> = std::iter::once(UNSET)
+                            .chain(edit.choices.iter().map(String::as_str))
+                            .collect();
+                        let current = set.as_deref().map(|p| if p.is_empty() { UNSET } else { p });
                         let picked = super::picker::file_picker(
                             ui,
                             ("amat_texture", slot.name()),
@@ -763,10 +774,12 @@ fn textures_section(ui: &mut Ui, edit: &mut MaterialEdit) {
                             shown,
                             &by_name_text,
                             &files,
-                            set.as_deref(),
+                            current,
                         );
-                        if picked.is_some() {
-                            chosen = picked;
+                        // `None (unset)` is written as "".
+                        if let Some(picked) = picked {
+                            chosen =
+                                Some(picked.map(|p| if p == UNSET { String::new() } else { p }));
                         }
                     });
                     if set.is_some()

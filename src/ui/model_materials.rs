@@ -301,7 +301,11 @@ fn assigned_look(file: &Path, column: Option<&[[u8; 4]]>) -> Option<ModelLook> {
     let mut textures = textures(dir, &source, &convention, &mut problems);
     let maps: Vec<Slot> = Slot::ALL
         .into_iter()
-        .filter(|s| source.textures.get(*s).is_some() || convention.contains_key(s))
+        .filter(|&s| {
+            (source.textures)
+                .file(s, convention.get(&s).map(String::as_str))
+                .is_some()
+        })
         .collect();
     let values = source.material(&maps, TextureIds::default());
     if let Some(column) = column {

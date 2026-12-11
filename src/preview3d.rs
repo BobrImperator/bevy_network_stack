@@ -98,10 +98,21 @@ pub enum Shape {
     Sphere,
     Cylinder,
     Torus,
+    /// One upright plane.
+    Billboard,
+    /// Two upright planes crossing.
+    Cross,
 }
 
 impl Shape {
-    pub const ALL: [Self; 4] = [Self::Box, Self::Sphere, Self::Cylinder, Self::Torus];
+    pub const ALL: [Self; 6] = [
+        Self::Box,
+        Self::Sphere,
+        Self::Cylinder,
+        Self::Torus,
+        Self::Billboard,
+        Self::Cross,
+    ];
 
     pub fn name(self) -> &'static str {
         match self {
@@ -109,6 +120,8 @@ impl Shape {
             Self::Sphere => "Sphere",
             Self::Cylinder => "Cylinder",
             Self::Torus => "Torus",
+            Self::Billboard => "Billboard",
+            Self::Cross => "Cross",
         }
     }
 }
@@ -739,7 +752,7 @@ pub(crate) struct PreviewShape;
 #[derive(Resource)]
 struct Scene {
     /// Same order as [`Shape::ALL`].
-    meshes: [Handle<Mesh>; 4],
+    meshes: [Handle<Mesh>; 6],
     /// Textured with the shown image.
     material: Handle<StandardMaterial>,
     /// Mirror-like, to show an environment map's lighting.
@@ -788,6 +801,39 @@ fn cube(size: f32) -> Mesh {
             uvs.push([(x + 1.0) / 2.0, (1.0 - y) / 2.0]);
         }
         indices.extend([base, base + 1, base + 2, base, base + 2, base + 3]);
+    }
+    Mesh::new(
+        PrimitiveTopology::TriangleList,
+        RenderAssetUsages::default(),
+    )
+    .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, positions)
+    .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, normals)
+    .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, uvs)
+    .with_inserted_indices(Indices::U32(indices))
+}
+
+/// Upright square planes through the center, `size` units, one per (normal, right), each
+/// with a face on both sides so it shows from behind, mirrored; see
+/// docs/features/canvas.md#scene.
+fn cards(size: f32, planes: &[(Vec3, Vec3)]) -> Mesh {
+    let half = size / 2.0;
+    let (mut positions, mut normals, mut uvs, mut indices) = (vec![], vec![], vec![], vec![]);
+    for &(normal, right) in planes {
+        for side in [1.0, -1.0] {
+            let base = positions.len() as u32;
+            // Bottom-left, bottom-right, top-right, top-left; UV v grows downward.
+            for (x, y) in [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)] {
+                positions.push(((right * x + Vec3::Y * y) * half).to_array());
+                normals.push((normal * side).to_array());
+                uvs.push([(x + 1.0) / 2.0, (1.0 - y) / 2.0]);
+            }
+            // The back face winds the other way, so it faces out of its side.
+            if side > 0.0 {
+                indices.extend([base, base + 1, base + 2, base, base + 2, base + 3]);
+            } else {
+                indices.extend([base, base + 2, base + 1, base, base + 3, base + 2]);
+            }
+        }
     }
     Mesh::new(
         PrimitiveTopology::TriangleList,
@@ -869,6 +915,8 @@ fn setup(
             .rotated_by(Quat::from_rotation_x(-std::f32::consts::FRAC_PI_2))),
         add(CylinderMeshBuilder::new(0.6, 1.4, 48).build()),
         add(Torus::new(0.35, 0.85).mesh().build()),
+        add(cards(1.2, &[(Vec3::Z, Vec3::X)])),
+        add(cards(1.2, &[(Vec3::Z, Vec3::X), (Vec3::X, Vec3::NEG_Z)])),
     ];
     let material = materials.add(StandardMaterial {
         perceptual_roughness: 0.8,

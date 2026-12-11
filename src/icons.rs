@@ -60,6 +60,7 @@ pub enum Icon {
     PenLine,
     Play,
     Plus,
+    RectangleVertical,
     RefreshCw,
     Rotate3d,
     RotateCcw,
@@ -97,7 +98,7 @@ pub enum Icon {
 }
 
 // Same order as `Icon`.
-const SVGS: [(&str, &str); 89] = [
+const SVGS: [(&str, &str); 90] = [
     ("aperture", include_str!("../assets/icons/aperture.svg")),
     ("box", include_str!("../assets/icons/box.svg")),
     (
@@ -192,6 +193,10 @@ const SVGS: [(&str, &str); 89] = [
     ("pen-line", include_str!("../assets/icons/pen-line.svg")),
     ("play", include_str!("../assets/icons/play.svg")),
     ("plus", include_str!("../assets/icons/plus.svg")),
+    (
+        "rectangle-vertical",
+        include_str!("../assets/icons/rectangle-vertical.svg"),
+    ),
     ("refresh-cw", include_str!("../assets/icons/refresh-cw.svg")),
     ("rotate-3d", include_str!("../assets/icons/rotate-3d.svg")),
     ("rotate-ccw", include_str!("../assets/icons/rotate-ccw.svg")),

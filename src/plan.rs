@@ -838,6 +838,11 @@ pub fn plan(input: &Path, config: &config::Config) -> Result<Plan, Error> {
             let Some(path) = source.textures.get(slot) else {
                 continue;
             };
+            // Unset: no texture, even by name; see docs/spec/amat.md#textures.
+            if path.is_empty() {
+                slots.remove(&slot);
+                continue;
+            }
             match resolve(dir, path).filter(|rel| known.contains(rel.as_str())) {
                 Some(rel) => {
                     slots.insert(slot, rel);

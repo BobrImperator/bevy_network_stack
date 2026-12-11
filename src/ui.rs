@@ -12011,6 +12011,8 @@ fn shape_tools(current: Shape) -> Vec<Tool> {
                 Shape::Sphere => Icon::Globe,
                 Shape::Cylinder => Icon::Cylinder,
                 Shape::Torus => Icon::Torus,
+                Shape::Billboard => Icon::RectangleVertical,
+                Shape::Cross => Icon::Plus,
             }),
             name: shape.name().into(),
             on: current == shape,

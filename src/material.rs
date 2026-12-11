@@ -221,6 +221,16 @@ impl SourceTextures {
         .as_deref()
     }
 
+    /// The file filling `slot`: the `[textures]` path, else `by_name`; `None` when the slot is
+    /// unset (`""`) or has neither. See docs/spec/amat.md#textures.
+    pub fn file<'a>(&'a self, slot: Slot, by_name: Option<&'a str>) -> Option<&'a str> {
+        match self.get(slot) {
+            Some("") => None,
+            Some(path) => Some(path),
+            None => by_name,
+        }
+    }
+
     pub fn set(&mut self, slot: Slot, path: Option<String>) {
         *match slot {
             Slot::BaseColor => &mut self.base_color,
