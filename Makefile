@@ -1,4 +1,4 @@
-.PHONY: run build release install demo publish publish-colors publish-atlas publish-noise publish-mips publish-collider publish-ibl publish-sdk publish-check publish-check-colors publish-check-atlas publish-check-noise publish-check-mips publish-check-collider publish-check-ibl publish-check-sdk
+.PHONY: run build release install demo publish publish-colors publish-atlas publish-noise publish-mips publish-mesh publish-collider publish-ibl publish-sdk publish-check publish-check-colors publish-check-atlas publish-check-noise publish-check-mips publish-check-mesh publish-check-collider publish-check-ibl publish-check-sdk
 
 ASSETS ?= tmp/build/assetc.pak
 
@@ -20,8 +20,9 @@ demo:
 	cargo run --release -p assetc-demo -- $(ASSETS)
 
 # The published crates: assetc-colors, assetc-atlas, assetc-noise and assetc-mips (they depend on
-# colors), assetc-collider, assetc-ibl, then the SDK; see docs/features/colors.md#publishing.
-publish: publish-colors publish-atlas publish-noise publish-mips publish-collider publish-ibl publish-sdk
+# colors), assetc-mesh, assetc-collider, assetc-ibl, then the SDK; see
+# docs/features/colors.md#publishing.
+publish: publish-colors publish-atlas publish-noise publish-mips publish-mesh publish-collider publish-ibl publish-sdk
 
 publish-colors:
 	cargo publish -p assetc-colors
@@ -35,6 +36,9 @@ publish-noise:
 publish-mips:
 	cargo publish -p assetc-mips
 
+publish-mesh:
+	cargo publish -p assetc-mesh
+
 publish-collider:
 	cargo publish -p assetc-collider
 
@@ -44,7 +48,7 @@ publish-ibl:
 publish-sdk:
 	cargo publish -p assetc
 
-publish-check: publish-check-colors publish-check-atlas publish-check-noise publish-check-mips publish-check-collider publish-check-ibl publish-check-sdk
+publish-check: publish-check-colors publish-check-atlas publish-check-noise publish-check-mips publish-check-mesh publish-check-collider publish-check-ibl publish-check-sdk
 
 publish-check-colors:
 	cargo publish -p assetc-colors --dry-run
@@ -57,6 +61,9 @@ publish-check-noise:
 
 publish-check-mips:
 	cargo publish -p assetc-mips --dry-run
+
+publish-check-mesh:
+	cargo publish -p assetc-mesh --dry-run
 
 publish-check-collider:
 	cargo publish -p assetc-collider --dry-run
