@@ -37,7 +37,7 @@ builds: the same voxels, cuts, hulls and merges, the same points.
 
 ```toml
 [dependencies]
-assetc-collider = "0.8"
+assetc-collider = "0.9"
 ```
 
 ## Contents

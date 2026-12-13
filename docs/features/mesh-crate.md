@@ -34,7 +34,7 @@ was hit, frost creeping from a contact point.
 
 ```toml
 [dependencies]
-assetc-mesh = "0.8"
+assetc-mesh = "0.9"
 ```
 
 ## Contents

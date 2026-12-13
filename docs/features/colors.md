@@ -34,7 +34,7 @@ byte.
 
 ```toml
 [dependencies]
-assetc-colors = "0.8"
+assetc-colors = "0.9"
 ```
 
 ## Contents
