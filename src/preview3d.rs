@@ -336,9 +336,9 @@ pub struct Preview3d {
     /// The shown model's assigned materials and gradient tint, drawn instead of its own; see
     /// docs/features/models.md#preview.
     pub model_materials: Option<std::sync::Arc<ModelMaterials>>,
-    /// Material previews hold the shape still (Rotate off); see
-    /// docs/features/materials.md#3d-preview.
-    pub material_still: bool,
+    /// The shape is held still (Rotate off), in every view that rotates; see
+    /// docs/features/canvas.md#scene.
+    pub still: bool,
     /// Where the shown model's locators hang, once it is fitted; written by [`report_frames`].
     pub frames: Option<ModelFrames>,
     /// A ray (origin, unit direction) to cast against the shown model, taken by
@@ -753,8 +753,12 @@ pub(crate) struct PreviewShape;
 struct Scene {
     /// Same order as [`Shape::ALL`].
     meshes: [Handle<Mesh>; 6],
+    /// Billboard and Cross with one face per plane, for material previews.
+    single_cards: [Handle<Mesh>; 2],
     /// Textured with the shown image.
     material: Handle<StandardMaterial>,
+    /// The shown image is drawn alpha-blended (it has alpha, in RGB).
+    image_blend: bool,
     /// Mirror-like, to show an environment map's lighting.
     chrome: Handle<StandardMaterial>,
     /// Unlit, showing vertex colors.
@@ -812,14 +816,15 @@ fn cube(size: f32) -> Mesh {
     .with_inserted_indices(Indices::U32(indices))
 }
 
-/// Upright square planes through the center, `size` units, one per (normal, right), each
-/// with a face on both sides so it shows from behind, mirrored; see
-/// docs/features/canvas.md#scene.
-fn cards(size: f32, planes: &[(Vec3, Vec3)]) -> Mesh {
+/// Upright square planes through the center, `size` units, one per (normal, right); with
+/// `both_sides`, each with a face on both sides so it shows from behind, mirrored, else one
+/// face whose back the material's culling decides; see docs/features/canvas.md#scene.
+fn cards(size: f32, planes: &[(Vec3, Vec3)], both_sides: bool) -> Mesh {
     let half = size / 2.0;
     let (mut positions, mut normals, mut uvs, mut indices) = (vec![], vec![], vec![], vec![]);
     for &(normal, right) in planes {
-        for side in [1.0, -1.0] {
+        let sides: &[f32] = if both_sides { &[1.0, -1.0] } else { &[1.0] };
+        for &side in sides {
             let base = positions.len() as u32;
             // Bottom-left, bottom-right, top-right, top-left; UV v grows downward.
             for (x, y) in [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)] {
@@ -892,6 +897,9 @@ type ShapeFilter = (
     Without<DirectionalLight>,
 );
 
+/// The Cross shape's planes: (normal, right).
+const CROSS: [(Vec3, Vec3); 2] = [(Vec3::Z, Vec3::X), (Vec3::X, Vec3::NEG_Z)];
+
 /// Auto-rotation, radians per second.
 const SPIN: f32 = 20.0 * std::f32::consts::PI / 180.0;
 
@@ -915,8 +923,12 @@ fn setup(
             .rotated_by(Quat::from_rotation_x(-std::f32::consts::FRAC_PI_2))),
         add(CylinderMeshBuilder::new(0.6, 1.4, 48).build()),
         add(Torus::new(0.35, 0.85).mesh().build()),
-        add(cards(1.2, &[(Vec3::Z, Vec3::X)])),
-        add(cards(1.2, &[(Vec3::Z, Vec3::X), (Vec3::X, Vec3::NEG_Z)])),
+        add(cards(1.2, &[(Vec3::Z, Vec3::X)], true)),
+        add(cards(1.2, &CROSS, true)),
+    ];
+    let single_cards = [
+        add(cards(1.2, &[(Vec3::Z, Vec3::X)], false)),
+        add(cards(1.2, &CROSS, false)),
     ];
     let material = materials.add(StandardMaterial {
         perceptual_roughness: 0.8,
@@ -980,7 +992,9 @@ fn setup(
         edited,
         edited_images: Vec::new(),
         meshes,
+        single_cards,
         material,
+        image_blend: false,
         chrome,
         unlit,
         color_cube: None,
@@ -1133,11 +1147,7 @@ fn sync(
         if let Some(old) = material.base_color_texture.replace(images.add(image)) {
             images.remove(&old);
         }
-        material.alpha_mode = if upload.blend {
-            AlphaMode::Blend
-        } else {
-            AlphaMode::Opaque
-        };
+        scene.image_blend = upload.blend;
     }
 
     if let Some((before, after)) = preview.color_cube.take()
@@ -1183,12 +1193,34 @@ fn sync(
             let cube = if preview.colors_before { before } else { after };
             (cube, &scene.unlit)
         }
-        _ if preview.material.is_some() => (&scene.meshes[index], &scene.edited),
+        // Material previews: the material's culling decides a card's back.
+        _ if preview.material.is_some() => (
+            index
+                .checked_sub(4)
+                .map_or(&scene.meshes[index], |i| &scene.single_cards[i]),
+            &scene.edited,
+        ),
         _ if environment => (&scene.meshes[index], &scene.chrome),
         _ => (&scene.meshes[index], &scene.material),
     };
     if mesh.0 != *wanted_mesh {
         mesh.0 = wanted_mesh.clone();
+    }
+    // Blended cards write no depth, so crossing planes would draw in any order: alpha to
+    // coverage instead; see docs/features/canvas.md#scene.
+    if *wanted_material == scene.material {
+        let mode = match (scene.image_blend, current) {
+            (false, _) => AlphaMode::Opaque,
+            (true, Shape::Billboard | Shape::Cross) => AlphaMode::AlphaToCoverage,
+            (true, _) => AlphaMode::Blend,
+        };
+        if materials
+            .get(&scene.material)
+            .is_some_and(|m| m.alpha_mode != mode)
+            && let Some(mut m) = materials.get_mut(&scene.material)
+        {
+            m.alpha_mode = mode;
+        }
     }
     if material.0 != *wanted_material {
         material.0 = wanted_material.clone();
@@ -1196,10 +1228,7 @@ fn sync(
     // Compiled meshes are 3D files: they do not auto-rotate.
     if compiled.is_some() {
         transform.rotation = Quat::IDENTITY;
-    } else if active
-        && !preview.dragging
-        && !(preview.material_still && (preview.material.is_some() || preview.custom.is_some()))
-    {
+    } else if active && !preview.dragging && !preview.still {
         transform.rotate_y(SPIN * time.delta_secs());
     }
 }
@@ -3376,8 +3405,17 @@ mod tests {
     }
 
     #[test]
+    fn single_cards_have_one_face_per_plane() {
+        let mesh = cards(2.0, &CROSS, false);
+        let Some(Indices::U32(indices)) = mesh.indices() else {
+            panic!("no indices");
+        };
+        assert_eq!(indices.len(), 12);
+    }
+
+    #[test]
     fn cards_face_both_sides_upright() {
-        let mesh = cards(2.0, &[(Vec3::Z, Vec3::X), (Vec3::X, Vec3::NEG_Z)]);
+        let mesh = cards(2.0, &CROSS, true);
         let positions = mesh
             .attribute(Mesh::ATTRIBUTE_POSITION)
             .unwrap()

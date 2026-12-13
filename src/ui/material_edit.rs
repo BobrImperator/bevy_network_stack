@@ -1025,7 +1025,7 @@ pub fn canvas_material(
     let seen = vision_tools(*vision);
     match toolbar(ui, rect, &[&shapes, &motion, &seen]) {
         Some((0, button)) => preview.material_shape = Some(Shape::ALL[button]),
-        Some((1, _)) => preview.material_still = !preview.material_still,
+        Some((1, _)) => preview.still = !preview.still,
         Some((_, button)) => toggle_vision(vision, button),
         None => {}
     }

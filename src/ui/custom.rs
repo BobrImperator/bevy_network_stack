@@ -1030,7 +1030,7 @@ pub fn canvas_custom_3d(
     let seen = super::vision_tools(*vision);
     match super::toolbar(ui, rect, &[&shapes, &motion, &seen]) {
         Some((0, button)) => preview.material_shape = Some(Shape::ALL[button]),
-        Some((1, _)) => preview.material_still = !preview.material_still,
+        Some((1, _)) => preview.still = !preview.still,
         Some((_, button)) => super::toggle_vision(vision, button),
         None => {}
     }

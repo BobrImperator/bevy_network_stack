@@ -7099,13 +7099,15 @@ fn canvas_3d(
     view_3d(ui, rect, preview);
 
     let shapes = shape_tools(preview.shape);
+    let motion = motion_tools(preview);
     let choices = channel_choices(&inspected.inspection);
     let channels = channel_tools(&choices, options.channels);
     let seen = vision_tools(*vision);
-    if let Some((group, button)) = toolbar(ui, rect, &[&shapes, &channels, &seen]) {
+    if let Some((group, button)) = toolbar(ui, rect, &[&shapes, &motion, &channels, &seen]) {
         match group {
             0 => preview.shape = Shape::ALL[button],
-            1 => {
+            1 => preview.still = !preview.still,
+            2 => {
                 let options = all_options.entry(inspected.path.clone()).or_default();
                 options.channels = choices[button].0;
             }
@@ -7163,9 +7165,11 @@ fn canvas_lut(
                     enabled: true,
                 },
             ];
+            let motion = motion_tools(preview);
             let seen = vision_tools(*vision);
-            match toolbar(ui, rect, &[&tools, &seen]) {
+            match toolbar(ui, rect, &[&tools, &motion, &seen]) {
                 Some((0, button)) => lut_ui.cube_before = button == 0,
+                Some((1, _)) => preview.still = !preview.still,
                 Some((_, button)) => toggle_vision(vision, button),
                 None => return,
             }
@@ -7390,9 +7394,11 @@ fn canvas_environment(
     preview.environment = true;
     view_3d(ui, rect, preview);
     let shapes = shape_tools(preview.environment_shape());
+    let motion = motion_tools(preview);
     let seen = vision_tools(*vision);
-    match toolbar(ui, rect, &[&shapes, &seen]) {
+    match toolbar(ui, rect, &[&shapes, &motion, &seen]) {
         Some((0, button)) => preview.environment_shape = Some(Shape::ALL[button]),
+        Some((1, _)) => preview.still = !preview.still,
         Some((_, button)) => toggle_vision(vision, button),
         None => return,
     }
@@ -12020,12 +12026,12 @@ fn orientation_gizmo(ui: &Ui, rect: Rect, orbit: &mut Orbit) -> GizmoInput {
     }
 }
 
-/// The Motion group of material previews; see docs/features/materials.md#3d-preview.
+/// The Motion group of every 3D view that rotates; see docs/features/canvas.md#scene.
 fn motion_tools(preview: &Preview3d) -> Vec<Tool> {
     vec![Tool {
         glyph: Glyph::Icon(Icon::Rotate3d),
         name: "Rotate".into(),
-        on: !preview.material_still,
+        on: !preview.still,
         enabled: true,
     }]
 }
