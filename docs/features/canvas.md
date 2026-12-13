@@ -161,7 +161,8 @@ their own groups, see [`graph-layout.md`](graph-layout.md#toolbar)):
 - The toolbar takes the pointer like the zoom bar.
 
 The first group depends on the mode: **Tile** in 2D, **Shape** in 3D (see
-[3D](#3d)). The Channels group is the same in both. In 2D, an image source
+[3D](#3d)), followed in 3D by **Motion**. The Channels group is the same in
+both. In 2D, an image source
 that can be cropped gets a last group, **Crop**, see [`crop.md`](crop.md).
 
 | Group    | Button | Icon                            | Kind   | Action                        |
@@ -173,6 +174,7 @@ that can be cropped gets a last group, **Crop**, see [`crop.md`](crop.md).
 | Shape (3D) | Torus | `torus`                        | radio  | render on a torus             |
 | Shape (3D) | Billboard | `rectangle-vertical`       | radio  | render on one upright plane   |
 | Shape (3D) | Cross | `plus`                         | radio  | render on two upright planes crossing |
+| Motion (3D) | Rotate | `rotate-3d`                   | toggle | [auto-rotation](#scene) on / off |
 | Channels | RGB    | three circles, all filled       | radio  | all channels ([channels](#channels)) |
 | Channels | R      | three circles, red filled       | radio  | red channel only              |
 | Channels | G      | three circles, green filled     | radio  | green channel only            |
@@ -322,12 +324,24 @@ Bevy into the canvas area (below the view bar) behind the egui overlay.
   | Cross    | two Billboards crossing at right angles on the vertical axis (one facing +Z, one +X), as foliage cards are | the whole image on each, upright |
 
   A Billboard's plane has a face on each side, so it shows from behind
-  too, mirrored as a thin card would be, whatever the material's culling.
+  too, mirrored as a thin card would be. Material previews
+  ([`.amat`](materials.md#3d-preview), [custom](custom-materials.md#preview))
+  are the exception: there each plane is one face, and the material's
+  culling decides, as on a card in a game (single-sided: not seen from
+  behind; double-sided: seen from both sides, lit from the side seen).
+  Drawn alpha-blended (an image with alpha in RGB), the Billboard and Cross
+  use alpha to coverage instead, which writes depth, so the crossing planes
+  hide each other correctly; other shapes stay blended.
 
-- The shape **rotates** about the vertical axis at 20°/s, except while the
-  camera is being orbited or panned (dragged). The rotation continues from where it was. This is
-  for previews only (textures, environment maps); [models](models.md#preview)
-  do not rotate.
+- The shape **rotates** about the vertical axis at 20°/s while the toolbar's
+  **Rotate** toggle (Motion group, on by default) is on, except while the
+  camera is being orbited or panned (dragged). The rotation continues from
+  where it was; turning Rotate off holds the shape at its current angle.
+  The toggle is one setting for the session, shared by every view that
+  rotates (images, [environment maps](#environment-maps), the
+  [LUT cube](lut.md#cube), [material](materials.md#3d-preview) and
+  [custom material](custom-materials.md#preview) previews).
+  [Models](models.md#preview) and compiled meshes do not rotate.
 - **Lighting**: one white directional light from the upper left behind the
   camera, plus ambient light, so the shape reads as 3D; base color texture
   only (no normal, ORM or height maps), roughness 0.8, not metallic.
@@ -453,8 +467,8 @@ A folder named `*.env` (any case) is a cubemap given as six face images:
   - as the only **light** (image-based lighting filtered at runtime,
     intensity 1000): the directional and ambient lights are off.
 - The shape is a mirror-like material (white, metallic, roughness 0.2) so the
-  lighting and reflections are visible; auto-rotation and the orbit camera
-  work as for images. The Shape group picks the shape as for images, but
+  lighting and reflections are visible; auto-rotation (with the Motion
+  group) and the orbit camera work as for images. The Shape group picks the shape as for images, but
   environment maps keep their own choice, **Sphere** by default (global for
   the session), so picking a shape here does not change the one images use
   and vice versa. The Channels group is not shown.

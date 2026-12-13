@@ -397,8 +397,11 @@ for the session and shared by every material.
   default. Turning it off stops the shape where it is, at its current
   angle; turning it on again goes on from there. The choice is kept for the
   session and shared by every material preview (`.amat` and
-  [custom materials](custom-materials.md#preview)); images and environment
-  maps keep rotating.
+  [custom materials](custom-materials.md#preview)) and every other view
+  that rotates (see [`canvas.md`](canvas.md#scene)).
+- On the **Billboard** and **Cross**, each plane is a single face: the
+  material's `double_sided` decides whether its back shows, as on a card in
+  a game.
 
 ## Maps view
 
