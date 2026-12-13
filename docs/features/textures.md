@@ -145,7 +145,8 @@ Alpha is always linear and straight (not premultiplied).
 ## Mipmaps
 
 Unless the texture matches `no_mipmaps`, a full mip chain is written, down to
-1×1. A texture with an [`.amipmap`](mipmaps.md) file next to it has the
+1×1. The levels are made by the [`assetc-mips`](mips-crate.md) crate, so
+other programs can make the same ones. A texture with an [`.amipmap`](mipmaps.md) file next to it has the
 chain that file describes instead: a chosen number of levels, any of them
 from an image prepared by hand.
 

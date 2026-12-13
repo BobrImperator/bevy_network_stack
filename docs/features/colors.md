@@ -57,27 +57,29 @@ as the files and the Inspector use them.
 ## Publishing
 
 `make publish` publishes every published crate, `assetc-colors`, then
-[`assetc-atlas`](atlas-crate.md) and [`assetc-noise`](noise-crate.md)
-(which depend on it), [`assetc-collider`](collider-crate.md),
+[`assetc-atlas`](atlas-crate.md), [`assetc-noise`](noise-crate.md) and
+[`assetc-mips`](mips-crate.md) (which depend on it), [`assetc-collider`](collider-crate.md),
 [`assetc-ibl`](ibl-crate.md), then the SDK `assetc`; each also has a target of its
 own. A `-check` target does everything but the upload
-(`cargo publish --dry-run`); the atlas and noise checks need the
+(`cargo publish --dry-run`); the atlas, noise and mips checks need the
 `assetc-colors` version they name already on crates.io, as packaging
 resolves it from there:
 
 | Target | Runs |
 |--------|------|
-| `make publish` | `publish-colors`, `publish-atlas`, `publish-noise`, `publish-collider`, `publish-ibl`, then `publish-sdk` |
+| `make publish` | `publish-colors`, `publish-atlas`, `publish-noise`, `publish-mips`, `publish-collider`, `publish-ibl`, then `publish-sdk` |
 | `make publish-colors` | `cargo publish -p assetc-colors` |
 | `make publish-atlas` | `cargo publish -p assetc-atlas` |
 | `make publish-noise` | `cargo publish -p assetc-noise` |
+| `make publish-mips` | `cargo publish -p assetc-mips` |
 | `make publish-collider` | `cargo publish -p assetc-collider` |
 | `make publish-ibl` | `cargo publish -p assetc-ibl` |
 | `make publish-sdk` | `cargo publish -p assetc` |
-| `make publish-check` | `publish-check-colors`, `publish-check-atlas`, `publish-check-noise`, `publish-check-collider`, `publish-check-ibl`, then `publish-check-sdk` |
+| `make publish-check` | `publish-check-colors`, `publish-check-atlas`, `publish-check-noise`, `publish-check-mips`, `publish-check-collider`, `publish-check-ibl`, then `publish-check-sdk` |
 | `make publish-check-colors` | `cargo publish -p assetc-colors --dry-run` |
 | `make publish-check-atlas` | `cargo publish -p assetc-atlas --dry-run` |
 | `make publish-check-noise` | `cargo publish -p assetc-noise --dry-run` |
+| `make publish-check-mips` | `cargo publish -p assetc-mips --dry-run` |
 | `make publish-check-collider` | `cargo publish -p assetc-collider --dry-run` |
 | `make publish-check-ibl` | `cargo publish -p assetc-ibl --dry-run` |
 | `make publish-check-sdk` | `cargo publish -p assetc --dry-run` |

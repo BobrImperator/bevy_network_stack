@@ -217,6 +217,17 @@ assetc-noise = "0.8"
 
 See [docs/features/noise-crate.md](docs/features/noise-crate.md) and [noise/README.md](noise/README.md).
 
+## Mipmaps: the `assetc-mips` crate
+
+[`mips/`](mips/) is assetc's mip generation as a crate of its own: level 0 in, the mip chain out, made as assetc makes it (box filtered, sRGB averaged in linear light), with alpha coverage kept for cutouts (per texel, or bilinear as the GPU draws it) and 16-bit single-channel chains for height maps. It depends only on `assetc-colors`, with no file formats.
+
+```toml
+[dependencies]
+assetc-mips = "0.8"
+```
+
+See [docs/features/mips-crate.md](docs/features/mips-crate.md) and [mips/README.md](mips/README.md).
+
 ## Colliders: the `assetc-collider` crate
 
 [`collider/`](collider/) is assetc's convex decomposition as a crate of its own: a model's triangles in, a few convex hulls that follow its shape out (a compound collider for Jolt, PhysX, Rapier, …), made as assetc makes `.acollider` colliders; plus 3D convex hulls (quickhull). It depends only on `matma` and takes plain `[f32; 3]` arrays, with no file formats.
