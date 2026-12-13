@@ -7,16 +7,50 @@ use std::{fs, io};
 
 use crate::build::{is_texture_source, strip_extension};
 use crate::plan::{resolve, split_dir};
-use crate::texture::{self, ColorSpace, Image};
+use crate::texture::{self, ColorSpace, Coverage, CoverageMethod, Image};
 
 /// What a texture's file name gets to name its `.amipmap`.
 pub const SUFFIX: &str = ".amipmap";
 
+/// `alpha_coverage`: whether generated levels keep alpha coverage, and how; see
+/// docs/features/textures.md#alpha-coverage.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AlphaCoverage {
+    Off,
+    Texels,
+    Bilinear,
+}
+
+impl AlphaCoverage {
+    pub const ALL: [Self; 3] = [Self::Off, Self::Texels, Self::Bilinear];
+
+    /// As the file writes it.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Off => "off",
+            Self::Texels => "texels",
+            Self::Bilinear => "bilinear",
+        }
+    }
+
+    fn method(self) -> Option<CoverageMethod> {
+        match self {
+            Self::Off => None,
+            Self::Texels => Some(CoverageMethod::Texels),
+            Self::Bilinear => Some(CoverageMethod::Bilinear),
+        }
+    }
+}
+
 /// A parsed `.amipmap`.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct Amipmap {
     /// Levels written, level 0 included; `None`: the full chain.
     pub levels: Option<u32>,
+    /// `None`: the default, see [`coverage`].
+    pub alpha_coverage: Option<AlphaCoverage>,
+    /// `None`: the default, see [`coverage`].
+    pub alpha_cutoff: Option<f32>,
     /// The chosen file of a level (1 and up), relative to the texture's folder.
     pub files: BTreeMap<u32, String>,
 }
@@ -31,6 +65,24 @@ impl Amipmap {
             let n = v.as_integer().ok_or("levels must be an integer")?;
             let n = u32::try_from(n).ok().filter(|n| *n >= 1);
             out.levels = Some(n.ok_or("levels must be 1 or more")?);
+        }
+        if let Some(v) = table.remove("alpha_coverage") {
+            let found = v
+                .as_str()
+                .and_then(|name| AlphaCoverage::ALL.into_iter().find(|c| c.name() == name));
+            let message = "alpha_coverage must be \"off\", \"texels\" or \"bilinear\"";
+            out.alpha_coverage = Some(found.ok_or(message)?);
+        }
+        if let Some(v) = table.remove("alpha_cutoff") {
+            let c = match v {
+                toml::Value::Float(f) => f,
+                toml::Value::Integer(i) => i as f64,
+                _ => return Err("alpha_cutoff must be a number".into()),
+            };
+            if !(0.0..=1.0).contains(&c) {
+                return Err(format!("alpha_cutoff {c} is not between 0 and 1"));
+            }
+            out.alpha_cutoff = Some(c as f32);
         }
         if let Some(v) = table.remove("files") {
             let files = v.as_table().ok_or("[files] must be a table")?;
@@ -60,6 +112,12 @@ impl Amipmap {
         let mut out = String::new();
         if let Some(levels) = self.levels {
             out += &format!("levels = {levels}\n");
+        }
+        if let Some(coverage) = self.alpha_coverage {
+            out += &format!("alpha_coverage = \"{}\"\n", coverage.name());
+        }
+        if let Some(cutoff) = self.alpha_cutoff {
+            out += &format!("alpha_cutoff = {}\n", crate::material::float(cutoff));
         }
         if !self.files.is_empty() {
             if !out.is_empty() {
@@ -151,11 +209,33 @@ pub fn named_files(texture: &Path) -> Vec<(u32, PathBuf)> {
     out
 }
 
+/// Whether and how the generated levels of a texture keep its alpha coverage: as its `chain`
+/// says, else as a mask material's base color at `material` cutoff does. See
+/// docs/features/textures.md#alpha-coverage.
+pub fn coverage(material: Option<f32>, chain: Option<&Chain>) -> Option<Coverage> {
+    let mode = chain
+        .and_then(|c| c.alpha_coverage)
+        .unwrap_or(match material {
+            Some(_) => AlphaCoverage::Texels,
+            None => AlphaCoverage::Off,
+        });
+    Some(Coverage {
+        method: mode.method()?,
+        cutoff: chain
+            .and_then(|c| c.alpha_cutoff)
+            .or(material)
+            .unwrap_or(0.5),
+    })
+}
+
 /// A texture's custom chain as the build plans it.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct Chain {
     /// Levels written, level 0 included; `None`: the full chain.
     pub levels: Option<u32>,
+    /// As the `.amipmap` sets them.
+    pub alpha_coverage: Option<AlphaCoverage>,
+    pub alpha_cutoff: Option<f32>,
     /// The levels that come from files.
     pub files: BTreeMap<u32, LevelFile>,
 }
@@ -225,6 +305,8 @@ pub fn chains(input: &Path, files: &[String]) -> Chains {
         };
         let mut chain = Chain {
             levels: amipmap.levels,
+            alpha_coverage: amipmap.alpha_coverage,
+            alpha_cutoff: amipmap.alpha_cutoff,
             files: BTreeMap::new(),
         };
         let mut ok = true;
@@ -500,11 +582,70 @@ mod tests {
     }
 
     #[test]
+    fn parses_and_writes_alpha_coverage() {
+        let text = "levels = 3\nalpha_coverage = \"bilinear\"\nalpha_cutoff = 0.5\n\n[files]\n1 = \"a.png\"\n";
+        let parsed = Amipmap::parse(text).unwrap();
+        assert_eq!(parsed.alpha_coverage, Some(AlphaCoverage::Bilinear));
+        assert_eq!(parsed.alpha_cutoff, Some(0.5));
+        assert_eq!(parsed.to_toml(), text);
+        let whole = Amipmap::parse("alpha_coverage = \"off\"\nalpha_cutoff = 1").unwrap();
+        assert_eq!(
+            whole.to_toml(),
+            "alpha_coverage = \"off\"\nalpha_cutoff = 1.0\n"
+        );
+    }
+
+    #[test]
+    fn coverage_comes_from_the_file_else_the_material() {
+        let chain = |alpha_coverage, alpha_cutoff| Chain {
+            alpha_coverage,
+            alpha_cutoff,
+            ..Default::default()
+        };
+        let texels = |cutoff| {
+            Some(Coverage {
+                cutoff,
+                method: CoverageMethod::Texels,
+            })
+        };
+        let bilinear = |cutoff| {
+            Some(Coverage {
+                cutoff,
+                method: CoverageMethod::Bilinear,
+            })
+        };
+        assert_eq!(coverage(None, None), None);
+        assert_eq!(coverage(Some(0.3), None), texels(0.3));
+        assert_eq!(coverage(Some(0.3), Some(&Chain::default())), texels(0.3));
+        assert_eq!(coverage(None, Some(&chain(None, Some(0.2)))), None);
+        let on = chain(Some(AlphaCoverage::Bilinear), None);
+        assert_eq!(coverage(None, Some(&on)), bilinear(0.5));
+        assert_eq!(coverage(Some(0.3), Some(&on)), bilinear(0.3));
+        let set = chain(Some(AlphaCoverage::Texels), Some(0.7));
+        assert_eq!(coverage(Some(0.3), Some(&set)), texels(0.7));
+        let off = chain(Some(AlphaCoverage::Off), Some(0.7));
+        assert_eq!(coverage(Some(0.3), Some(&off)), None);
+    }
+
+    #[test]
     fn rejects_what_the_format_does_not_allow() {
         for (text, problem) in [
             ("levels = 0", "levels must be 1 or more"),
             ("levels = \"3\"", "levels must be an integer"),
             ("level = 3", "unknown key level"),
+            (
+                "alpha_coverage = \"box\"",
+                "alpha_coverage must be \"off\", \"texels\" or \"bilinear\"",
+            ),
+            (
+                "alpha_coverage = true",
+                "alpha_coverage must be \"off\", \"texels\" or \"bilinear\"",
+            ),
+            ("alpha_cutoff = \"0.5\"", "alpha_cutoff must be a number"),
+            (
+                "alpha_cutoff = 1.5",
+                "alpha_cutoff 1.5 is not between 0 and 1",
+            ),
             ("files = 3", "[files] must be a table"),
             (
                 "[files]\n0 = \"a.png\"",
@@ -562,6 +703,7 @@ mod tests {
         let chain = Chain {
             levels: None,
             files: BTreeMap::from([(1, file("one.png", true)), (3, file("three.png", false))]),
+            ..Default::default()
         };
         let load = |path: &str| match path {
             "one.png" => Ok(flat(4, 2, 200)),
@@ -582,7 +724,7 @@ mod tests {
     fn levels_limits_the_chain() {
         let chain = |levels| Chain {
             levels: Some(levels),
-            files: BTreeMap::new(),
+            ..Default::default()
         };
         let none = |_: &str| Err("unused".to_owned());
         let (levels, custom) = build(flat(8, 8, 1), ColorSpace::Srgb, &chain(2), none).unwrap();
@@ -598,8 +740,8 @@ mod tests {
     #[test]
     fn level_files_must_fit() {
         let chain = |level, named| Chain {
-            levels: None,
             files: BTreeMap::from([(level, file("x.png", named))]),
+            ..Default::default()
         };
         let load = |_: &str| Ok(flat(3, 3, 0));
         assert_eq!(

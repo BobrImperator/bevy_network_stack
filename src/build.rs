@@ -390,8 +390,12 @@ pub fn run_cached(
                     detail += &format!(", {custom} custom");
                 }
                 // See docs/features/textures.md#alpha-coverage.
-                if covered {
-                    detail += ", alpha coverage";
+                match covered {
+                    Some(texture::CoverageMethod::Texels) => detail += ", alpha coverage",
+                    Some(texture::CoverageMethod::Bilinear) => {
+                        detail += ", bilinear alpha coverage"
+                    }
+                    None => {}
                 }
                 detail
             }),
@@ -1209,8 +1213,9 @@ pub fn is_noise(file: &Path) -> bool {
 }
 
 /// Compiles `source` (relative to `input`), with the levels of its `custom` chain when it has
-/// one (see docs/features/mipmaps.md); returns the number of levels written and how many of
-/// them came from files.
+/// one (see docs/features/mipmaps.md); returns the number of levels written, how many of
+/// them came from files, and how they keep alpha coverage (`coverage` is a mask material's
+/// cutoff; see docs/features/textures.md#alpha-coverage).
 fn compile_texture(
     (input, source): (&Path, &str),
     dest: &Path,
@@ -1219,7 +1224,7 @@ fn compile_texture(
     flip_green: bool,
     (alpha, coverage): (Option<&str>, Option<f32>),
     warnings: &mut Vec<String>,
-) -> Result<(usize, usize, bool), String> {
+) -> Result<(usize, usize, Option<texture::CoverageMethod>), String> {
     // An opacity file alone is white with its red as alpha; see
     // docs/features/materials.md#opacity.
     let only_alpha = alpha == Some(source);
@@ -1268,9 +1273,10 @@ fn compile_texture(
         None => (vec![image], Vec::new()),
     };
     // See docs/features/textures.md#alpha-coverage.
-    let covered = coverage.is_some_and(|cutoff| {
-        levels.len() > 1 && texture::keep_coverage(&mut levels, &from_file, cutoff)
-    });
+    let coverage = crate::mipmap::coverage(coverage, custom);
+    let covered = coverage
+        .filter(|c| levels.len() > 1 && texture::keep_coverage(&mut levels, &from_file, *c))
+        .map(|c| c.method);
     write(
         dest,
         &crate::atex::encode_rgba8(format, space, usage, &levels)?,
@@ -2072,6 +2078,44 @@ mod tests {
         fs::write(input.join("leaves.amat"), "alpha_mode = \"blend\"\n").unwrap();
         let blend = run(&input, &output, &rgba()).unwrap();
         assert!(!blend.built[0].detail.contains("alpha coverage"));
+    }
+
+    #[test]
+    fn amipmaps_choose_alpha_coverage() {
+        let dir = tempfile::tempdir().unwrap();
+        let (input, output) = (dir.path().join("assets"), dir.path().join("build"));
+        fs::create_dir_all(&input).unwrap();
+        // A quarter of the texels pass 0.5; box filtered, none would on level 1.
+        let grass = Image::from_fn(4, 4, |x, y| {
+            let a = if x % 2 == 0 && y % 2 == 0 { 255 } else { 40 };
+            [9, 9, 9, a]
+        });
+        crate::imagefile::tests::png(&input.join("grass.png"), &grass);
+        let detail = |input: &Path| {
+            run(input, &output, &rgba()).unwrap().built[0]
+                .detail
+                .clone()
+        };
+        // A plain texture averages alpha.
+        assert!(!detail(&input).contains("alpha coverage"));
+        fs::write(
+            input.join("grass.png.amipmap"),
+            "alpha_coverage = \"bilinear\"\n",
+        )
+        .unwrap();
+        assert!(detail(&input).ends_with(", bilinear alpha coverage"));
+        assert!(level_data(&output.join("grass.atex.bin"), 1)[3] > 94);
+        // A mask material's base color keeps it unless its `.amipmap` turns it off.
+        fs::write(input.join("grass.amat"), "alpha_mode = \"mask\"\n").unwrap();
+        fs::write(input.join("grass.png.amipmap"), "").unwrap();
+        assert!(detail(&input).ends_with(", alpha coverage"));
+        fs::write(
+            input.join("grass.png.amipmap"),
+            "alpha_coverage = \"off\"\n",
+        )
+        .unwrap();
+        assert!(!detail(&input).contains("alpha coverage"));
+        assert_eq!(level_data(&output.join("grass.atex.bin"), 1)[3], 94);
     }
 
     #[test]

@@ -70,45 +70,133 @@ pub fn mip_chain(base: Image, color: ColorSpace) -> Vec<Image> {
     }
 }
 
-/// Scales the alpha of every level after the first (but those `fixed`, from files) so the share
-/// of texels passing `cutoff` stays level 0's; false when the texture is left as it is. See
+/// How [`keep_coverage`] measures the share of a level that passes the cutoff; see
 /// docs/features/textures.md#alpha-coverage.
-pub fn keep_coverage(levels: &mut [Image], fixed: &[bool], cutoff: f32) -> bool {
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CoverageMethod {
+    /// On the level's texels.
+    Texels,
+    /// On the level bilinearly upsampled to level 0's size.
+    Bilinear,
+}
+
+/// Mipmaps that keep the share of texels passing `cutoff`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Coverage {
+    pub cutoff: f32,
+    pub method: CoverageMethod,
+}
+
+/// Scales the alpha of every level after the first (but those `fixed`, from files) so the share
+/// of texels passing the cutoff stays level 0's; false when the texture is left as it is. See
+/// docs/features/textures.md#alpha-coverage.
+pub fn keep_coverage(levels: &mut [Image], fixed: &[bool], coverage: Coverage) -> bool {
     let Some((first, rest)) = levels.split_first_mut() else {
         return false;
     };
-    if cutoff <= 0.0 || first.texels().iter().all(|t| t[3] == 255) {
+    if coverage.cutoff <= 0.0 || first.texels().iter().all(|t| t[3] == 255) {
         return false;
     }
-    let t = (cutoff * 255.0).ceil().min(255.0) as u32;
+    let t = (coverage.cutoff * 255.0).ceil().min(255.0) as u32;
     let total = first.texels().len();
     let passing = first
         .texels()
         .iter()
         .filter(|p| u32::from(p[3]) >= t)
         .count();
-    let coverage = passing as f64 / total as f64;
+    let share = passing as f64 / total as f64;
+    let size = (first.width, first.height);
     for (n, level) in rest.iter_mut().enumerate() {
         if fixed.get(n + 1).copied().unwrap_or(false) {
             continue;
         }
-        let mut alphas: Vec<u8> = level.texels().iter().map(|p| p[3]).collect();
-        let k = (coverage * alphas.len() as f64).round() as usize;
-        if k == 0 {
-            continue;
-        }
-        alphas.sort_unstable_by(|a, b| b.cmp(a));
-        let a = u32::from(alphas[k - 1]);
+        // The threshold, in 1/256 steps of an 8-bit alpha.
+        let a = match coverage.method {
+            CoverageMethod::Texels => {
+                let mut alphas: Vec<u8> = level.texels().iter().map(|p| p[3]).collect();
+                let k = (share * alphas.len() as f64).round() as usize;
+                if k == 0 {
+                    continue;
+                }
+                alphas.sort_unstable_by(|a, b| b.cmp(a));
+                u64::from(alphas[k - 1]) * 256
+            }
+            CoverageMethod::Bilinear => {
+                let histogram = upsampled_alpha_histogram(level, size);
+                let k = (share * f64::from(size.0) * f64::from(size.1)).round() as u64;
+                match kth_largest(&histogram, k) {
+                    Some(a) => a as u64,
+                    None => continue,
+                }
+            }
+        };
         if a == 0 {
             continue;
         }
+        let t = u64::from(t) * 256;
         for texel in level.texels_mut() {
-            // Rounded half up, in integers: round(alpha × t / a).
-            let scaled = (2 * u32::from(texel[3]) * t + a) / (2 * a);
+            let alpha = u64::from(texel[3]);
+            let scaled = match coverage.method {
+                // Rounded half up, in integers: round(alpha × t / a).
+                CoverageMethod::Texels => (2 * alpha * t + a) / (2 * a),
+                // Rounded up, so every sample ≥ a still blends to ≥ t: ceil(alpha × t / a).
+                CoverageMethod::Bilinear => (alpha * t).div_ceil(a),
+            };
             texel[3] = scaled.min(255) as u8;
         }
     }
     true
+}
+
+/// The alpha of `level` bilinearly upsampled to `width × height`, counted in 1/256 steps of an
+/// 8-bit value: `histogram[v]` samples have `round(alpha × 256) = v`. Texel indices are clamped
+/// to the edge. See docs/features/textures.md#alpha-coverage.
+fn upsampled_alpha_histogram(level: &Image, (width, height): (u32, u32)) -> Vec<u64> {
+    let (w, h) = (level.width as usize, level.height as usize);
+    let alpha: Vec<f32> = level.texels().iter().map(|p| f32::from(p[3])).collect();
+    // The two source texels and the weight of the second, along one axis.
+    let taps = |out: u32, src: usize| -> Vec<(usize, usize, f32)> {
+        (0..out)
+            .map(|x| {
+                let u = (f64::from(x) + 0.5) * src as f64 / f64::from(out) - 0.5;
+                let i = u.floor();
+                let f = (u - i) as f32;
+                let clamp = |i: f64| i.clamp(0.0, (src - 1) as f64) as usize;
+                (clamp(i), clamp(i + 1.0), f)
+            })
+            .collect()
+    };
+    let (xs, ys) = (taps(width, w), taps(height, h));
+    let mut histogram = vec![0u64; 255 * 256 + 1];
+    // Each source row pair blended along x once per output row.
+    let mut row = vec![0f32; width as usize];
+    for &(y0, y1, fy) in &ys {
+        let (r0, r1) = (&alpha[y0 * w..][..w], &alpha[y1 * w..][..w]);
+        for (out, &(x0, x1, fx)) in row.iter_mut().zip(&xs) {
+            let top = r0[x0] + (r0[x1] - r0[x0]) * fx;
+            let bottom = r1[x0] + (r1[x1] - r1[x0]) * fx;
+            *out = top + (bottom - top) * fy;
+        }
+        for v in &row {
+            histogram[((v * 256.0).round() as usize).min(255 * 256)] += 1;
+        }
+    }
+    histogram
+}
+
+/// The `k`-th largest value counted by `histogram` (1-based); `None` when `k` is 0.
+fn kth_largest(histogram: &[u64], k: u64) -> Option<usize> {
+    if k == 0 {
+        return None;
+    }
+    let mut seen = 0;
+    for (value, count) in histogram.iter().enumerate().rev() {
+        seen += count;
+        if seen >= k {
+            return Some(value);
+        }
+    }
+    Some(0)
 }
 
 /// The next smaller level of `src`, box filtered; see docs/features/textures.md#mipmaps.
@@ -164,7 +252,7 @@ mod tests {
         let mut levels = mip_chain(base, ColorSpace::Linear);
         // Box filtered, (255 + 3 × 40) / 4 = 94: nothing would pass.
         assert!(levels[1].texels().iter().all(|t| t[3] == 94));
-        assert!(keep_coverage(&mut levels, &[], 0.5));
+        assert!(keep_coverage(&mut levels, &[], texels(0.5)));
         // round(4 × 0.25) = 1 texel kept: the largest, 94, becomes t = 128 (ties pass too).
         assert!(levels[1].texels().iter().all(|t| t[3] == 128));
         assert_eq!(levels[0].texels()[0][3], 255);
@@ -174,12 +262,85 @@ mod tests {
             Image::from_fn(4, 4, |_, _| [0, 0, 0, 94]),
             ColorSpace::Linear,
         );
-        assert!(keep_coverage(&mut fixed, &[false, true], 0.5));
+        assert!(keep_coverage(&mut fixed, &[false, true], texels(0.5)));
         assert_eq!(fixed[1].texels()[0][3], 94);
         let mut opaque = mip_chain(Image::filled(4, 4, [0, 0, 0, 255]), ColorSpace::Linear);
-        assert!(!keep_coverage(&mut opaque, &[], 0.5));
+        assert!(!keep_coverage(&mut opaque, &[], texels(0.5)));
         let mut any = mip_chain(Image::filled(4, 4, [0, 0, 0, 94]), ColorSpace::Linear);
-        assert!(!keep_coverage(&mut any, &[], 0.0));
+        assert!(!keep_coverage(&mut any, &[], texels(0.0)));
+    }
+
+    fn texels(cutoff: f32) -> Coverage {
+        Coverage {
+            cutoff,
+            method: CoverageMethod::Texels,
+        }
+    }
+
+    fn bilinear(cutoff: f32) -> Coverage {
+        Coverage {
+            cutoff,
+            method: CoverageMethod::Bilinear,
+        }
+    }
+
+    #[test]
+    fn upsampling_blends_between_texels() {
+        // 2 × 1 of alpha 0 and 255 drawn at 4 × 1: samples at u = -0.25, 0.25, 0.75, 1.25.
+        let level = Image::from_fn(2, 1, |x, _| [0, 0, 0, if x == 0 { 0 } else { 255 }]);
+        let histogram = upsampled_alpha_histogram(&level, (4, 1));
+        let samples: Vec<usize> = (0..histogram.len())
+            .flat_map(|v| std::iter::repeat_n(v, histogram[v] as usize))
+            .collect();
+        // 0, 0.25 × 255 × 256, 0.75 × 255 × 256, 255 × 256.
+        assert_eq!(samples, [0, 16320, 48960, 65280]);
+        assert_eq!(kth_largest(&histogram, 2), Some(48960));
+        assert_eq!(kth_largest(&histogram, 0), None);
+        // A level at level 0's size is its own texels.
+        let same = upsampled_alpha_histogram(&level, (2, 1));
+        assert_eq!((same[0], same[65280]), (1, 1));
+    }
+
+    #[test]
+    fn bilinear_coverage_holds_between_texels() {
+        // Leaves: discs of different sizes with a soft rim, scattered by a hash.
+        let discs: Vec<(f32, f32, f32)> = (0u32..40)
+            .map(|i| {
+                let h = i.wrapping_mul(2_654_435_761).rotate_left(7) ^ (i * 40_503);
+                let at = |shift: u32| ((h >> shift) & 255) as f32 / 2.0;
+                (at(0), at(8), 2.0 + (h >> 16 & 7) as f32)
+            })
+            .collect();
+        let base = Image::from_fn(128, 128, |x, y| {
+            let (x, y) = (x as f32 + 0.5, y as f32 + 0.5);
+            let a = discs
+                .iter()
+                .map(|(cx, cy, r)| r + 0.5 - ((x - cx).powi(2) + (y - cy).powi(2)).sqrt())
+                .fold(0.0f32, f32::max)
+                .clamp(0.0, 1.0);
+            [0, 0, 0, (a * 255.0).round() as u8]
+        });
+        // The share drawn at the cutoff when level `n` is magnified to level 0's size.
+        let drawn = |levels: &[Image], n: usize| {
+            let histogram = upsampled_alpha_histogram(&levels[n], (128, 128));
+            let passing: u64 = histogram[128 * 256..].iter().sum();
+            passing as f64 / (128.0 * 128.0)
+        };
+        let plain = mip_chain(base, ColorSpace::Linear);
+        let share = drawn(&plain, 0);
+        assert!(share > 0.1 && share < 0.5, "{share}");
+        // Box filtered, the leaves thin out.
+        assert!(drawn(&plain, 4) < share / 2.0);
+        let mut kept = plain.clone();
+        assert!(keep_coverage(&mut kept, &[], bilinear(0.5)));
+        assert_eq!(kept[0], plain[0]);
+        for n in 1..kept.len() - 2 {
+            let level = drawn(&kept, n);
+            assert!(
+                (level / share - 1.0).abs() < 0.05,
+                "level {n}: {level} of {share}"
+            );
+        }
     }
 
     fn settings(linear: &[&str], no_mipmaps: &[&str]) -> Settings {

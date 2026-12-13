@@ -20,7 +20,8 @@ textures/
 
 [`samples/mipmaps/`](../../samples/mipmaps) is this in small: `tinted.png`
 with six levels, each a different color with its number on it (1 and 2 by
-name, 3 the chosen `tints/blue.png`, 4 and 5 generated from 3).
+name, 3 the chosen `tints/blue.png`, 4 and 5 generated from 3). `grass.png` keeps its alpha coverage with
+the `bilinear` method.
 
 ## The `.amipmap` file
 
@@ -164,7 +165,7 @@ writes and edits the `.amipmap`:
   - **Alpha coverage**: a dropdown of Off, Texels and Bilinear
     (`alpha_coverage`); `ACCENT` with Reset while the file sets it. Until
     set it shows the default (Texels for a mask material's base color, else
-    Off). Hovering an entry says what it does.
+    Off). A hint under it says what the methods do.
   - **Alpha cutoff**: a slider from 0 to 1, 2 decimals (`alpha_cutoff`),
     shown while coverage is on; `ACCENT` with Reset while set, else the
     default (the mask material's cutoff, else 0.50).

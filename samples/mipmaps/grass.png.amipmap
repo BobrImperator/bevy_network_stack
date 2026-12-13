@@ -1,0 +1,2 @@
+alpha_coverage = "bilinear"
+alpha_cutoff = 0.5

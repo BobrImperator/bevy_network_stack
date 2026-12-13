@@ -605,7 +605,13 @@ pub(super) fn help_line(ui: &mut Ui, help: &str) {
 }
 
 /// A `0..=1` value as a slider, 2 decimals.
-fn unit_row(ui: &mut Ui, names: [&str; 2], help: &str, value: &mut Option<f32>, default: f32) {
+pub(super) fn unit_row(
+    ui: &mut Ui,
+    names: [&str; 2],
+    help: &str,
+    value: &mut Option<f32>,
+    default: f32,
+) {
     let reset = key_row(ui, names, help, value.is_some(), |ui, width| {
         let mut v = value.unwrap_or(default);
         let before = v;
