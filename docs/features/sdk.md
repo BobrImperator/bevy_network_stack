@@ -30,7 +30,7 @@ itself. The idea follows the SDK of
 
 ```toml
 [dependencies]
-assetc = "0.7"
+assetc = "0.8"
 # or, next to a checkout:
 assetc = { path = "../assetc/sdk" }
 ```
