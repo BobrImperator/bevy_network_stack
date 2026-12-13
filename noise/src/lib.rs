@@ -1016,12 +1016,12 @@ mod tests {
     fn red16_is_the_image_in_16_bits() {
         let noise = Noise {
             size: 16,
-            ..Noise::new(GeneratorKind::ALL[0])
+            ..Noise::new(GeneratorKind::Perlin)
         };
         let image = noise.generate();
         let (side, values) = noise.generate_red16();
         assert_eq!((side, values.len()), (16, 256));
-        for (v, p) in values.iter().zip(image.pixels.chunks_exact(4)) {
+        for (v, p) in values.iter().zip(image.pixels.as_chunks::<4>().0) {
             assert_eq!(((u32::from(*v) + 128) / 257) as u8, p[0]);
         }
         // More than 256 levels: not 8 bits widened.
