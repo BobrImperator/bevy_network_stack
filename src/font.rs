@@ -6,6 +6,7 @@ use std::path::Path;
 use ab_glyph::{Font, FontRef, GlyphId, PxScale, ScaleFont, point};
 use ttf_parser::{Face, name_id};
 
+use crate::msdf::Edge;
 use crate::texture::Image;
 use crate::theme::{TEXT, TEXT_WEAK};
 
@@ -243,8 +244,6 @@ const EM_SIZE: f32 = 48.0;
 const SPREAD: f32 = 6.0;
 const ON_EDGE: f32 = 128.0;
 const ATLAS_WIDTH: usize = 512;
-/// Straight segments per curve when measuring distances.
-const CURVE_SEGMENTS: usize = 16;
 
 pub const FORMAT: &str = "AFONT";
 pub const VERSION: u32 = 1;
@@ -263,49 +262,40 @@ struct Sdf {
     height: usize,
     x: i32,
     y: i32,
-    texels: Vec<u8>,
+    texels: Vec<[u8; 4]>,
 }
 
-/// The outline's straight segments in pixels, y up.
-/// Straight segments, start and end point.
-type Segment = [[f32; 2]; 2];
-
-fn segments(font: &FontRef, id: GlyphId, scale: f32) -> Option<(Vec<Segment>, [f32; 4])> {
+/// The outline's contours in pixels, y up, without zero-length edges, and its bounds (left,
+/// top, right, bottom); `None` without one.
+fn contours(font: &FontRef, id: GlyphId, scale: f32) -> Option<(Vec<Vec<Edge>>, [f32; 4])> {
     let outline = font.outline(id)?;
     let p = |q: ab_glyph::Point| [q.x * scale, q.y * scale];
-    let mut lines = Vec::new();
-    let flatten = |lines: &mut Vec<[[f32; 2]; 2]>, at: &dyn Fn(f32) -> [f32; 2]| {
-        let mut previous = at(0.0);
-        for k in 1..=CURVE_SEGMENTS {
-            let next = at(k as f32 / CURVE_SEGMENTS as f32);
-            lines.push([previous, next]);
-            previous = next;
-        }
-    };
+    let mut contours: Vec<Vec<Edge>> = Vec::new();
+    let mut previous_end = None;
     for curve in &outline.curves {
-        match *curve {
-            ab_glyph::OutlineCurve::Line(a, b) => lines.push([p(a), p(b)]),
-            ab_glyph::OutlineCurve::Quad(a, b, c) => {
-                let (a, b, c) = (p(a), p(b), p(c));
-                flatten(&mut lines, &|t| {
-                    let u = 1.0 - t;
-                    [0, 1].map(|i| u * u * a[i] + 2.0 * u * t * b[i] + t * t * c[i])
-                });
-            }
-            ab_glyph::OutlineCurve::Cubic(a, b, c, d) => {
-                let (a, b, c, d) = (p(a), p(b), p(c), p(d));
-                flatten(&mut lines, &|t| {
-                    let u = 1.0 - t;
-                    [0, 1].map(|i| {
-                        u * u * u * a[i]
-                            + 3.0 * u * u * t * b[i]
-                            + 3.0 * u * t * t * c[i]
-                            + t * t * t * d[i]
-                    })
-                });
-            }
+        let edge = match *curve {
+            ab_glyph::OutlineCurve::Line(a, b) => Edge::Line(p(a), p(b)),
+            ab_glyph::OutlineCurve::Quad(a, b, c) => Edge::Quad(p(a), p(b), p(c)),
+            ab_glyph::OutlineCurve::Cubic(a, b, c, d) => Edge::Cubic(p(a), p(b), p(c), p(d)),
+        };
+        // A contour ends where the next edge does not start at the previous end.
+        if previous_end != Some(edge.start()) {
+            contours.push(Vec::new());
+        }
+        previous_end = Some(edge.end());
+        if !edge.is_degenerate() {
+            contours.last_mut().expect("pushed").push(edge);
         }
     }
+    for contour in &mut contours {
+        if let (Some(first), Some(last)) = (contour.first(), contour.last())
+            && first.start() != last.end()
+        {
+            let closing = Edge::Line(last.end(), first.start());
+            contour.push(closing);
+        }
+    }
+    contours.retain(|c| !c.is_empty());
     // Bounds are stored top-left first: min holds the top (largest y).
     let b = outline.bounds;
     let bounds = [
@@ -314,51 +304,43 @@ fn segments(font: &FontRef, id: GlyphId, scale: f32) -> Option<(Vec<Segment>, [f
         b.max.x * scale,
         b.min.y * scale,
     ];
-    (!lines.is_empty()).then_some((lines, bounds))
+    (!contours.is_empty()).then_some((contours, bounds))
 }
 
-/// The signed distance field of one glyph, `None` without an outline.
-fn glyph_sdf(font: &FontRef, id: GlyphId, scale: f32) -> Option<Sdf> {
-    let (lines, [x_min, y_min, x_max, y_max]) = segments(font, id, scale)?;
+/// The distance field of one glyph (SDF, or MSDF with `msdf`), `None` without an outline.
+fn glyph_field(font: &FontRef, id: GlyphId, scale: f32, msdf: bool) -> Option<Sdf> {
+    let (contours, [x_min, y_min, x_max, y_max]) = contours(font, id, scale)?;
     let pad = SPREAD as i32;
     // Pixels, y down from the baseline.
     let (x0, x1) = (x_min.floor() as i32 - pad, x_max.ceil() as i32 + pad);
     let (y0, y1) = ((-y_max).floor() as i32 - pad, (-y_min).ceil() as i32 + pad);
     let (width, height) = ((x1 - x0) as usize, (y1 - y0) as usize);
-    let mut texels = Vec::with_capacity(width * height);
-    for row in 0..height {
-        for column in 0..width {
-            // Texel center, back to y up.
-            let px = x0 as f32 + column as f32 + 0.5;
-            let py = -(y0 as f32 + row as f32 + 0.5);
-            let mut nearest = f32::MAX;
-            let mut winding = 0;
-            for [a, b] in &lines {
-                let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
-                let length = dx * dx + dy * dy;
-                let t = if length > 0.0 {
-                    (((px - a[0]) * dx + (py - a[1]) * dy) / length).clamp(0.0, 1.0)
-                } else {
-                    0.0
-                };
-                let (ex, ey) = (a[0] + t * dx - px, a[1] + t * dy - py);
-                nearest = nearest.min(ex * ex + ey * ey);
-                // Non-zero winding of a ray toward +x.
-                let cross = dx * (py - a[1]) - (px - a[0]) * dy;
-                if a[1] <= py && b[1] > py && cross > 0.0 {
-                    winding += 1;
-                } else if b[1] <= py && a[1] > py && cross < 0.0 {
-                    winding -= 1;
-                }
+    let texels = if msdf {
+        crate::msdf::glyph(&contours, (x0, y0, width, height), SPREAD, ON_EDGE)
+    } else {
+        let lines: Vec<[[f32; 2]; 2]> = contours
+            .iter()
+            .flatten()
+            .flat_map(|e| {
+                let points = e.flatten();
+                points.windows(2).map(|w| [w[0], w[1]]).collect::<Vec<_>>()
+            })
+            .collect();
+        let mut texels = Vec::with_capacity(width * height);
+        for row in 0..height {
+            for column in 0..width {
+                // Texel center, back to y up.
+                let p = [
+                    x0 as f32 + column as f32 + 0.5,
+                    -(y0 as f32 + row as f32 + 0.5),
+                ];
+                let d = crate::msdf::signed_distance(&lines, p);
+                let v = (ON_EDGE + d * ON_EDGE / SPREAD).round().clamp(0.0, 255.0) as u8;
+                texels.push([v, v, v, 255]);
             }
-            let distance = nearest.sqrt() * if winding != 0 { 1.0 } else { -1.0 };
-            texels.push(
-                (ON_EDGE + distance * ON_EDGE / SPREAD)
-                    .round()
-                    .clamp(0.0, 255.0) as u8,
-            );
         }
-    }
+        texels
+    };
     Some(Sdf {
         width,
         height,
@@ -368,8 +350,9 @@ fn glyph_sdf(font: &FontRef, id: GlyphId, scale: f32) -> Option<Sdf> {
     })
 }
 
-/// Compiles the font in `data`; `atlas_id` is its atlas texture's asset ID.
-pub fn compile(data: &[u8], atlas_id: u64) -> Result<Compiled, String> {
+/// Compiles the font in `data`, with an MSDF atlas when `msdf`; `atlas_id` is its atlas
+/// texture's asset ID.
+pub fn compile(data: &[u8], atlas_id: u64, msdf: bool) -> Result<Compiled, String> {
     let font = font(data)?;
     let units = font.units_per_em().unwrap_or(1000.0);
     let (em_per_unit, scale) = (1.0 / units, EM_SIZE / units);
@@ -384,7 +367,7 @@ pub fn compile(data: &[u8], atlas_id: u64) -> Result<Compiled, String> {
     }
     let fields: Vec<Option<Sdf>> = glyphs
         .iter()
-        .map(|&(_, id)| glyph_sdf(&font, id, scale))
+        .map(|&(_, id)| glyph_field(&font, id, scale, msdf))
         .collect();
     if fields.iter().all(Option::is_none) {
         return Err("no glyphs".into());
@@ -414,7 +397,9 @@ pub fn compile(data: &[u8], atlas_id: u64) -> Result<Compiled, String> {
         row = row.max(f.height);
     }
     let height = (y + row).max(1).next_multiple_of(4);
-    let mut atlas = vec![0u8; width * height];
+    // Outside every glyph: as far as the field reaches.
+    let empty = if msdf { [0, 0, 0, 0] } else { [0, 0, 0, 255] };
+    let mut atlas = vec![empty; width * height];
     for (field, &(ax, ay)) in fields.iter().zip(&places) {
         if let Some(f) = field {
             for r in 0..f.height {
@@ -480,7 +465,7 @@ pub fn compile(data: &[u8], atlas_id: u64) -> Result<Compiled, String> {
     ] {
         desc.extend(v.to_le_bytes());
     }
-    for v in [width as u32, height as u32, 0, 0] {
+    for v in [width as u32, height as u32, u32::from(msdf), 0] {
         desc.extend(v.to_le_bytes());
     }
     let afont = crate::chunks::Writer::new(FORMAT, VERSION)
@@ -493,7 +478,7 @@ pub fn compile(data: &[u8], atlas_id: u64) -> Result<Compiled, String> {
         atlas: Image {
             width: width as u32,
             height: height as u32,
-            pixels: atlas.iter().flat_map(|&v| [v, v, v, 255]).collect(),
+            pixels: atlas.into_iter().flatten().collect(),
         },
         glyphs: glyphs.len(),
         kerning: kerning_count,
@@ -525,6 +510,7 @@ pub fn afont_rows(bytes: &[u8]) -> Result<(Rows, u64), String> {
                     reader.entries().len()
                 ),
             ),
+            ("Field", if u(48) & 1 != 0 { "MSDF" } else { "SDF" }.into()),
             ("Glyphs", u(0).to_string()),
             ("Kerning pairs", u(4).to_string()),
             ("Em size", format!("{} px", f(36))),
@@ -696,7 +682,7 @@ mod tests {
 
     #[test]
     fn compiles_an_sdf_atlas_and_afont() {
-        let compiled = compile(MONOGRAM, 42).unwrap();
+        let compiled = compile(MONOGRAM, 42, false).unwrap();
         assert!(compiled.glyphs > 95);
         let reader = crate::chunks::Reader::parse(&compiled.afont, FORMAT).unwrap();
         let desc = reader.require("DESC").unwrap();
@@ -742,12 +728,42 @@ mod tests {
     }
 
     #[test]
+    fn compiles_an_msdf_atlas() {
+        let sdf = compile(MONOGRAM, 42, false).unwrap();
+        let compiled = compile(MONOGRAM, 42, true).unwrap();
+        // Same glyphs and packing; flag bit 0 set.
+        assert_eq!(compiled.glyphs, sdf.glyphs);
+        assert_eq!(
+            (compiled.atlas.width, compiled.atlas.height),
+            (sdf.atlas.width, sdf.atlas.height)
+        );
+        let reader = crate::chunks::Reader::parse(&compiled.afont, FORMAT).unwrap();
+        let desc = reader.require("DESC").unwrap();
+        assert_eq!(crate::chunks::u32_at(desc, 0, 56, 48), Some(1));
+        let (rows, _) = afont_rows(&compiled.afont).unwrap();
+        assert_eq!(row(&rows, "Field"), "MSDF");
+        // A is the SDF atlas's distance; the median agrees with it about inside everywhere.
+        let texels = compiled.atlas.pixels.as_chunks::<4>().0;
+        let plain = sdf.atlas.pixels.as_chunks::<4>().0;
+        let mut colored = 0;
+        for (t, s) in texels.iter().zip(plain) {
+            let median = t[0].max(t[1]).min(t[0].min(t[1]).max(t[2]));
+            assert_eq!(t[3], s[0]);
+            assert_eq!(median >= 128, t[3] >= 128);
+            colored += usize::from(t[0] != t[1] || t[1] != t[2]);
+        }
+        // The channels differ somewhere: it is not an SDF in disguise.
+        assert!(colored > 1000, "{colored}");
+    }
+
+    #[test]
     fn afont_rows_and_tables() {
-        let compiled = compile(MONOGRAM, 7).unwrap();
+        let compiled = compile(MONOGRAM, 7, false).unwrap();
         let (rows, atlas) = afont_rows(&compiled.afont).unwrap();
         assert_eq!(atlas, 7);
         assert_eq!(rows[0], ("Format", "AFONT v1, 3 chunks".into()));
         assert_eq!(row(&rows, "Em size"), "48 px");
+        assert_eq!(row(&rows, "Field"), "SDF");
         assert_eq!(row(&rows, "Distance range"), "11.95 texels");
         let glyphs = table(&compiled.afont, "GLYPHS").unwrap();
         assert_eq!(glyphs.rows, compiled.glyphs);

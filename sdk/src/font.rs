@@ -52,10 +52,11 @@ pub struct PlacedGlyph {
     pub uv: [f32; 4],
 }
 
-/// A signed-distance-field font; metrics are in em (multiply by the size to draw at).
+/// A signed-distance-field font (SDF or MSDF); metrics are in em (multiply by the size to
+/// draw at).
 #[derive(Debug, Clone, PartialEq)]
 pub struct Font {
-    /// Asset ID of the SDF atlas texture.
+    /// Asset ID of the atlas texture.
     pub atlas: u64,
     /// Above the baseline.
     pub ascent: f32,
@@ -71,7 +72,7 @@ pub struct Font {
     /// Texels.
     pub atlas_width: u32,
     pub atlas_height: u32,
-    /// `0`; bit 0 is reserved for a multi-channel atlas.
+    /// Bit 0: a multi-channel atlas, see [`Font::is_msdf`].
     pub flags: u32,
     /// By codepoint ascending; glyph 0 is the fallback (codepoint 0).
     pub glyphs: Vec<Glyph>,
@@ -122,6 +123,12 @@ impl Font {
             glyphs,
             kerning,
         })
+    }
+
+    /// The atlas is multi-channel (MSDF): the distance is the median of R, G and B, and A
+    /// holds the plain SDF. Otherwise R holds the distance.
+    pub fn is_msdf(&self) -> bool {
+        self.flags & 1 != 0
     }
 
     /// Baseline to baseline, em: `ascent − descent + line_gap`.
@@ -238,6 +245,9 @@ mod tests {
         assert_eq!(font.kerning('A', 'V'), -0.125);
         assert_eq!(font.kerning('V', 'A'), 0.0);
         assert!((font.line_advance() - 1.1).abs() < 1e-6);
+        assert!(!font.is_msdf());
+        let msdf = Font { flags: 1, ..font };
+        assert!(msdf.is_msdf());
     }
 
     #[test]

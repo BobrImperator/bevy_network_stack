@@ -36,6 +36,7 @@ mod manifest;
 mod material;
 mod mipmap;
 mod model;
+mod msdf;
 mod noise;
 mod pack;
 mod palette;

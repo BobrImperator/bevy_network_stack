@@ -97,7 +97,8 @@ pub enum Job {
     },
     /// A font (relative to `input`): writes its `.afont.bin` and SDF atlas; see
     /// docs/features/fonts.md#build.
-    Font { source: String },
+    /// With an MSDF atlas when `msdf`; see docs/features/fonts.md#msdf.
+    Font { source: String, msdf: bool },
     /// The atlas of a font, written by its [`Job::Font`].
     FontPart { source: String },
     /// An atlas folder (relative to `input`): writes its `.aatlas.bin` and its texture; see
@@ -183,7 +184,7 @@ impl Asset {
             | Job::Model { source, .. }
             | Job::ModelPart { source }
             | Job::Collider { source, .. }
-            | Job::Font { source }
+            | Job::Font { source, .. }
             | Job::FontPart { source }
             | Job::Data { source, .. }
             | Job::Cubemap { source, .. }
@@ -312,6 +313,7 @@ struct Claim {
 pub fn plan(input: &Path, config: &config::Config) -> Result<Plan, Error> {
     let settings = Settings::new(&config.textures).map_err(Error::Pattern)?;
     let meshes = MeshSettings::new(&config.meshes).map_err(Error::Meshes)?;
+    let msdf = crate::texture::glob_set(&config.fonts.msdf).map_err(Error::Pattern)?;
     let nodes = tree::scan(input).map_err(|e| Error::Io(input.to_path_buf(), e))?;
     let mut files = Vec::new();
     // Atlas folders are assets of their own; their images are not built alone.
@@ -537,6 +539,7 @@ pub fn plan(input: &Path, config: &config::Config) -> Result<Plan, Error> {
                     format!("{p}.afont.bin"),
                     Job::Font {
                         source: rel.clone(),
+                        msdf: msdf.is_match(&rel),
                     },
                 ),
                 (

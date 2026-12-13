@@ -48,6 +48,7 @@ pub struct Config {
     /// Compiled assets directory, relative to the project root.
     pub output: PathBuf,
     pub textures: Textures,
+    pub fonts: Fonts,
     pub meshes: Meshes,
     pub environments: Environments,
     pub locators: Locators,
@@ -100,6 +101,15 @@ pub struct LocatorPreset {
     /// Globs of the models it applies to; `None` is every model.
     #[serde(rename = "match", default)]
     pub patterns: Option<Vec<String>>,
+}
+
+/// Per-font settings, see docs/spec/assetc.toml.md#fonts.
+#[derive(Debug, Default, Clone, PartialEq, Eq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Fonts {
+    /// Globs of fonts compiled with a multi-channel (MSDF) atlas; see
+    /// docs/features/fonts.md#msdf.
+    pub msdf: Vec<String>,
 }
 
 /// Per-texture settings, see docs/features/textures.md.
@@ -227,6 +237,7 @@ impl Default for Config {
             input: "assets".into(),
             output: "build".into(),
             textures: Textures::default(),
+            fonts: Fonts::default(),
             meshes: Meshes::default(),
             environments: Environments::default(),
             locators: Locators::default(),

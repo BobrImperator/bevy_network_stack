@@ -427,7 +427,7 @@ pub fn run_cached(
                 parts.push((source, asset.kind));
                 continue;
             }
-            Job::Font { source } => compile_font(input, source, output, format),
+            Job::Font { source, msdf } => compile_font(input, source, *msdf, output, format),
             Job::Data { source, kind } => compile_data(input, source, &dest, *kind, warnings),
             Job::Cubemap { source, map } => {
                 compile_cubemap(&input.join(source), &dest, format, *map)
@@ -624,7 +624,7 @@ fn stamp(input: &Path, job: &Job, schemas: &mut Option<Vec<PathBuf>>) -> (u64, u
             reads.extend(sidecars);
             reads
         }
-        Job::Lut { source, .. } | Job::Cubemap { source, .. } | Job::Font { source } => {
+        Job::Lut { source, .. } | Job::Cubemap { source, .. } | Job::Font { source, .. } => {
             vec![input.join(source)]
         }
         Job::Orm { sources } => sources.iter().flatten().map(|s| input.join(s)).collect(),
@@ -1165,16 +1165,17 @@ fn compile_data(
     Ok(detail)
 }
 
-/// Writes a font's `.afont.bin` and SDF atlas; see docs/features/fonts.md#build.
+/// Writes a font's `.afont.bin` and SDF or MSDF atlas; see docs/features/fonts.md#build.
 fn compile_font(
     input: &Path,
     source: &str,
+    msdf: bool,
     output: &Path,
     format: Target,
 ) -> Result<String, String> {
     let p = strip_extension(source);
     let data = fs::read(input.join(source)).map_err(|e| e.to_string())?;
-    let font = crate::font::compile(&data, crate::hash::fnv1a64(p.as_bytes()))?;
+    let font = crate::font::compile(&data, crate::hash::fnv1a64(p.as_bytes()), msdf)?;
     write(&output.join(format!("{p}.afont.bin")), &font.afont)?;
     let (width, height) = (font.atlas.width, font.atlas.height);
     write_texture(
@@ -1184,8 +1185,10 @@ fn compile_font(
         false,
     )?;
     Ok(format!(
-        "{} glyphs, {} kerning pairs, {width} × {height} atlas",
-        font.glyphs, font.kerning
+        "{} glyphs, {} kerning pairs, {width} × {height}{} atlas",
+        font.glyphs,
+        font.kerning,
+        if msdf { " msdf" } else { "" }
     ))
 }
 
@@ -1976,6 +1979,37 @@ mod tests {
         assert_eq!(entries[0].id, fnv1a64(b"ui/monogram.afont.bin"));
         assert_eq!(entries[1].path, "ui/monogram.atex.bin");
         assert_eq!(entries[1].id, atlas);
+    }
+
+    #[test]
+    fn fonts_matching_msdf_get_a_multi_channel_atlas() {
+        let dir = tempfile::tempdir().unwrap();
+        let (input, output) = (dir.path().join("assets"), dir.path().join("build"));
+        fs::create_dir_all(input.join("ui")).unwrap();
+        fs::copy(
+            concat!(env!("CARGO_MANIFEST_DIR"), "/samples/monogram.ttf"),
+            input.join("ui/monogram.ttf"),
+        )
+        .unwrap();
+        let detail = run(&input, &output, &rgba()).unwrap().built[0]
+            .detail
+            .clone();
+        assert!(
+            detail.ends_with(" atlas") && !detail.contains("msdf"),
+            "{detail}"
+        );
+        // Matching the pattern rebuilds it.
+        let mut config = rgba();
+        config.fonts.msdf = vec!["ui/**".into()];
+        let outcome = run(&input, &output, &config).unwrap();
+        assert_eq!(outcome.built.len(), 1);
+        assert!(outcome.built[0].detail.ends_with(" msdf atlas"));
+        let afont = fs::read(output.join("ui/monogram.afont.bin")).unwrap();
+        let rows = crate::font::afont_rows(&afont).unwrap().0;
+        assert!(rows.contains(&("Field", "MSDF".into())));
+        // An invalid pattern fails the build.
+        config.fonts.msdf = vec!["ui/[".into()];
+        assert!(run(&input, &output, &config).is_err());
     }
 
     #[test]

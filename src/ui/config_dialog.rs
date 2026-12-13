@@ -22,6 +22,9 @@ r16 = []
 format = "bc"
 quality = "default"
 
+[fonts]
+msdf = []
+
 [meshes]
 meshlet_max_vertices = 64
 meshlet_max_triangles = 124
@@ -55,6 +58,7 @@ exclude = []
 enum Section {
     General,
     Textures,
+    Fonts,
     Meshes,
     Environments,
     Locators,
@@ -62,9 +66,10 @@ enum Section {
 }
 
 impl Section {
-    const ALL: [Self; 6] = [
+    const ALL: [Self; 7] = [
         Self::General,
         Self::Textures,
+        Self::Fonts,
         Self::Meshes,
         Self::Environments,
         Self::Locators,
@@ -75,6 +80,7 @@ impl Section {
         match self {
             Self::General => "General",
             Self::Textures => "Textures",
+            Self::Fonts => "Fonts",
             Self::Meshes => "Meshes",
             Self::Environments => "Environments",
             Self::Locators => "Locators",
@@ -94,6 +100,11 @@ impl Section {
                  inside the input folder (ui/button.png). * matches within one folder or file \
                  name, ** any number of folders, ? one character, {a,b} either. A texture \
                  matching any pattern gets the setting; an empty list matches nothing."
+            }
+            Self::Fonts => {
+                "How fonts (.ttf, .otf) are built into a distance-field atlas for drawing text \
+                 at any size. Patterns are written as in the Textures section and matched \
+                 against a font's path inside the input folder (ui/inter.ttf)."
             }
             Self::Meshes => {
                 "How glTF models are split into meshlets and simplified into levels of detail. \
@@ -256,6 +267,17 @@ const TEXTURES: [Field; 6] = [
         ],
     ),
 ];
+
+const FONTS: [Field; 1] = [field(
+    Some("fonts"),
+    "msdf",
+    Edit::Globs,
+    [
+        "Multi-channel (MSDF)",
+        "Fonts built with a multi-channel atlas (MSDF), which keeps glyph corners sharp when text is drawn large. Your text shader must take the median of R, G and B; every other font gets a single-channel atlas (SDF).",
+        "ui/**",
+    ],
+)];
 
 const MESHES: [Field; 14] = [
     field(
@@ -834,6 +856,9 @@ pub(super) fn config_dialog(ctx: &egui::Context, dialog: &mut ConfigDialog) -> D
                                 }
                                 Section::Textures => {
                                     fields(ui, doc, defaults, target, &TEXTURES, &mut changed)
+                                }
+                                Section::Fonts => {
+                                    fields(ui, doc, defaults, target, &FONTS, &mut changed)
                                 }
                                 Section::Meshes => {
                                     fields(ui, doc, defaults, target, &MESHES, &mut changed);
