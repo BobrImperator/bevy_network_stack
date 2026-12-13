@@ -1,0 +1,16 @@
+[package]
+name = "assetc-mips"
+version = "0.8.0"
+edition = "2024"
+rust-version = "1.88"
+authors = ["Bartłomiej Wójtowicz"]
+description = "The mip generation of assetc: box-filtered mip chains in linear light, alpha coverage for alpha-tested cutouts (per texel or bilinear), and 16-bit single-channel chains"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/qbart/assetc"
+homepage = "https://github.com/qbart/assetc"
+readme = "README.md"
+keywords = ["gamedev", "mipmap", "texture", "alpha", "graphics"]
+categories = ["game-development", "graphics", "multimedia::images"]
+
+[dependencies]
+assetc-colors = { path = "../colors", version = "0.8.0" }
