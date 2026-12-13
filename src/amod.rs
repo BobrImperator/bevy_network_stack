@@ -209,7 +209,7 @@ impl Materials {
     }
 
     /// The written form, see docs/spec/amod.md#written-form.
-    fn write_to(self, out: &mut String) {
+    fn to_toml(&self, out: &mut String) {
         if self.is_empty() {
             return;
         }
