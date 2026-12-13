@@ -228,6 +228,17 @@ assetc-mips = "0.8"
 
 See [docs/features/mips-crate.md](docs/features/mips-crate.md) and [mips/README.md](mips/README.md).
 
+## Meshes: the `assetc-mesh` crate
+
+[`mesh/`](mesh/) is assetc's mesh processing as a crate of its own. For now it holds distance maps: how far every spot of a posed model is from a point on it, along the surface (the shortest way over the mesh, bridging parts that do not touch) or in a straight line, and that field rasterized into a texture channel over the UVs, as assetc's texture paints make them. It depends only on `matma` and takes plain `[f32; 3]` arrays, with no file formats.
+
+```toml
+[dependencies]
+assetc-mesh = "0.8"
+```
+
+See [docs/features/mesh-crate.md](docs/features/mesh-crate.md) and [mesh/README.md](mesh/README.md).
+
 ## Colliders: the `assetc-collider` crate
 
 [`collider/`](collider/) is assetc's convex decomposition as a crate of its own: a model's triangles in, a few convex hulls that follow its shape out (a compound collider for Jolt, PhysX, Rapier, …), made as assetc makes `.acollider` colliders; plus 3D convex hulls (quickhull). It depends only on `matma` and takes plain `[f32; 3]` arrays, with no file formats.

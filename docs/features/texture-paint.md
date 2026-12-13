@@ -256,7 +256,8 @@ gets depends on how long the brush is over it.
 ## Distance map
 
 A distance map is a channel filled with distances from one **point** on the
-model's surface: `value = min(distance / Range, 1)`, so the point is 0
+model's surface (measured by the [`assetc-mesh`](mesh-crate.md) crate, so
+a game can measure the same at run time): `value = min(distance / Range, 1)`, so the point is 0
 (blue) and everything at Range or beyond is 1 (red). With Range `0` the
 farthest spot of the model is 1.
 
