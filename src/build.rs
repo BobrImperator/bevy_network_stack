@@ -367,6 +367,20 @@ pub fn run_cached(
         let result = match &asset.job {
             Job::Texture {
                 source,
+                usage,
+                mipmaps,
+                r16: true,
+                ..
+            } => compile_r16(input, source, &dest, *mipmaps, *usage).map(|(levels, _)| {
+                format!(
+                    "{}, {}, {levels} {}",
+                    format.token(crate::atex::Kind::R16),
+                    ColorSpace::Linear,
+                    if levels == 1 { "level" } else { "levels" }
+                )
+            }),
+            Job::Texture {
+                source,
                 color,
                 usage,
                 mipmaps,
@@ -374,6 +388,7 @@ pub fn run_cached(
                 custom,
                 alpha,
                 coverage,
+                r16: false,
             } => compile_texture(
                 (input, source),
                 &dest,
@@ -1283,6 +1298,57 @@ fn compile_texture(
     )?;
     let custom = from_file.iter().filter(|f| **f).count();
     Ok((levels.len(), custom, covered))
+}
+
+/// Compiles `source` (relative to `input`) as one 16-bit channel; returns the number of levels
+/// written and whether the source had 16 bits. See docs/features/textures.md#16-bit-textures.
+fn compile_r16(
+    input: &Path,
+    source: &str,
+    dest: &Path,
+    mipmaps: bool,
+    usage: Usage,
+) -> Result<(usize, bool), String> {
+    let (image, deep) = load_red16(&input.join(source))?;
+    let levels = if mipmaps {
+        texture::mip_chain16(image)
+    } else {
+        vec![image]
+    };
+    write(dest, &crate::atex::encode_r16(usage, &levels)?)?;
+    Ok((levels.len(), deep))
+}
+
+/// The red of a texture source (an image or an `.anoise`) as 16-bit values, its modifiers
+/// applied, and whether it had 16 bits (a 16-bit file, or a noise); see
+/// docs/features/textures.md#16-bit-textures.
+pub fn load_red16(source: &Path) -> Result<(texture::Gray16, bool), String> {
+    if is_noise(source) {
+        let text = fs::read_to_string(source).map_err(|e| e.to_string())?;
+        let (side, values) = crate::noise::parse(&text)?.generate_red16();
+        let gray = texture::Gray16 {
+            width: side,
+            height: side,
+            values,
+        };
+        return Ok((gray, true));
+    }
+    let (mut gray, deep) = crate::imagefile::read_red16(source)?;
+    if let Some(amod) = crate::amod::read(source)?
+        && amod.modifiers.iter().any(|m| m.enabled)
+    {
+        let (width, height) = (gray.width as usize, gray.height as usize);
+        let mut pixels: Vec<[f64; 3]> = gray
+            .values
+            .iter()
+            .map(|v| [f64::from(*v) / 65535.0; 3])
+            .collect();
+        crate::noise::apply_modifiers(&amod.modifiers, &mut pixels, width, height);
+        for (v, rgb) in gray.values.iter_mut().zip(pixels) {
+            *v = (rgb[0].clamp(0.0, 1.0) * 65535.0).round() as u16;
+        }
+    }
+    Ok((gray, deep))
 }
 
 /// The file name of an input-relative path.
@@ -2506,6 +2572,66 @@ mod tests {
         assert_eq!(pixels[4..8], [255, 0, 0, 255]);
         assert_eq!(pixels[8..12], [0, 0, 255, 255]);
         assert_eq!(pixels[16..20], [0, 255, 0, 255]);
+    }
+
+    #[test]
+    fn builds_r16_textures() {
+        let dir = tempfile::tempdir().unwrap();
+        let (input, output) = (dir.path().join("assets"), dir.path().join("build"));
+        // 16 bits with steps 8 bits do not have.
+        let values: Vec<u16> = (0..16).map(|i| 1000 + i * 3).collect();
+        crate::imagefile::tests::gray16_png(&input.join("terrain/height.png"), 4, 4, &values);
+        png(&input.join("terrain/eight.png"), 4, 4);
+        fs::write(input.join("terrain/hills.anoise"), "size = 8\n").unwrap();
+        png(&input.join("rock.png"), 4, 4);
+        let textures = config::Textures {
+            r16: vec!["terrain/**".into()],
+            ..Default::default()
+        };
+        let outcome = run(&input, &output, &with_textures(&textures)).unwrap();
+        assert!(outcome.failures.is_empty(), "{:?}", outcome.failures);
+        let detail = |source: &str| {
+            let built = outcome.built.iter().find(|b| b.source == source).unwrap();
+            built.detail.clone()
+        };
+        assert_eq!(detail("terrain/height.png"), "r16, linear, 3 levels");
+        assert_eq!(detail("terrain/hills.anoise"), "r16, linear, 4 levels");
+        assert!(detail("rock.png").starts_with("rgba8"));
+        let info = |name: &str| crate::atex::read(&fs::read(output.join(name)).unwrap()).unwrap();
+        assert_eq!(info("terrain/height.atex.bin").format_name(), "R16_UNORM");
+        assert_eq!(info("terrain/eight.atex.bin").format_name(), "R16_UNORM");
+        let u16s = |bytes: Vec<u8>| -> Vec<u16> {
+            bytes
+                .chunks_exact(2)
+                .map(|b| u16::from_le_bytes([b[0], b[1]]))
+                .collect()
+        };
+        assert_eq!(
+            u16s(level_data(&output.join("terrain/height.atex.bin"), 0)),
+            values
+        );
+        // (1000 + 1003 + 1012 + 1015) / 4 = 1007.5, rounded up.
+        let level1 = u16s(level_data(&output.join("terrain/height.atex.bin"), 1));
+        assert_eq!(level1[0], 1008);
+        // 8 bits are widened.
+        let eight = u16s(level_data(&output.join("terrain/eight.atex.bin"), 0));
+        assert!(eight.iter().all(|v| v % 257 == 0));
+
+        // No custom mipmaps for them.
+        fs::write(input.join("terrain/height.png.amipmap"), "").unwrap();
+        let outcome = run(&input, &output, &with_textures(&textures)).unwrap();
+        let failures: Vec<_> = outcome
+            .failures
+            .iter()
+            .map(|f| (f.source.as_str(), f.message.as_str()))
+            .collect();
+        assert_eq!(
+            failures,
+            [(
+                "terrain/height.png.amipmap",
+                "height.png is r16, which takes no custom mipmaps"
+            )]
+        );
     }
 
     #[test]

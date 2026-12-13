@@ -58,6 +58,34 @@ pub fn decode_file(bytes: &[u8], extension: &str) -> Result<(FileFormat, file::I
     Ok((format, image))
 }
 
+/// Reads an image file's red (a grayscale file's gray) as 16-bit values, and whether the file
+/// had 16 bits; 8 bits are widened (`v × 257`). See docs/features/textures.md#16-bit-textures.
+pub fn read_red16(path: &Path) -> Result<(crate::texture::Gray16, bool), String> {
+    let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
+    let extension = path.extension().and_then(|e| e.to_str()).unwrap_or("");
+    let (_, image) = decode_file(&bytes, extension)?;
+    let stride = match image.format {
+        Format::R16Unorm => 2,
+        Format::Rg16Unorm => 4,
+        Format::Rgba16Unorm => 8,
+        _ => {
+            let (rgba, _) = to_rgba8(&image)?;
+            return Ok((crate::texture::Gray16::widened(&rgba), false));
+        }
+    };
+    let values = image
+        .data
+        .chunks_exact(stride)
+        .map(|t| u16::from_le_bytes([t[0], t[1]]))
+        .collect();
+    let gray = crate::texture::Gray16 {
+        width: image.width,
+        height: image.height,
+        values,
+    };
+    Ok((gray, true))
+}
+
 /// A 16-bit value as 8 bits.
 fn narrow(v: u16) -> u8 {
     ((u32::from(v) + 128) / 257) as u8
@@ -200,6 +228,33 @@ pub mod tests {
             std::fs::create_dir_all(dir).unwrap();
         }
         write_png(path, image).unwrap();
+    }
+
+    /// A 16-bit grayscale PNG of `values`, row by row.
+    pub fn gray16_png(path: &Path, w: u32, h: u32, values: &[u16]) {
+        let bytes: Vec<u8> = values.iter().flat_map(|v| v.to_le_bytes()).collect();
+        let surface = Surface::new(Format::R16Unorm, w, h, &bytes).unwrap();
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let png = file::encode(FileFormat::Png, &surface).unwrap();
+        std::fs::write(path, png.to_vec()).unwrap();
+    }
+
+    #[test]
+    fn reads_red_in_16_bits() {
+        let dir = tempfile::tempdir().unwrap();
+        let deep = dir.path().join("h.png");
+        gray16_png(&deep, 2, 1, &[1000, 65535]);
+        let (gray, sixteen) = read_red16(&deep).unwrap();
+        assert!(sixteen);
+        assert_eq!(gray.values, [1000, 65535]);
+        let shallow = dir.path().join("e.png");
+        png(
+            &shallow,
+            &Image::from_fn(2, 1, |x, _| [x as u8 * 10, 99, 99, 255]),
+        );
+        let (gray, sixteen) = read_red16(&shallow).unwrap();
+        assert!(!sixteen);
+        assert_eq!(gray.values, [0, 2570]);
     }
 
     #[test]

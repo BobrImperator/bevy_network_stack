@@ -486,11 +486,23 @@ fn source_texture(
                     mipmaps,
                     custom,
                     coverage,
+                    r16,
                     ..
                 } = &asset.job
             {
                 out.rows.push(("Color", color_name(*color).into()));
-                if crate::mipmap::applies_to(file) {
+                if *r16 {
+                    // See docs/features/textures.md#16-bit-textures.
+                    match crate::build::load_red16(file) {
+                        Ok((gray, deep)) => {
+                            let bits = if deep { 16 } else { 8 };
+                            out.rows
+                                .push(("Format", format!("R16_UNORM, from {bits} bits")));
+                            image = r16_mips(gray, *mipmaps, out);
+                        }
+                        Err(e) => out.rows.push(("Format", e)),
+                    }
+                } else if crate::mipmap::applies_to(file) {
                     image = source_mips(
                         &input,
                         image,
@@ -517,6 +529,7 @@ fn source_texture(
                 }
                 // See docs/features/textures.md#alpha-coverage.
                 if levels > 1
+                    && !*r16
                     && let Some(c) = crate::mipmap::coverage(*coverage, custom.as_ref())
                 {
                     let method = match c.method {
@@ -626,6 +639,34 @@ fn source_mips(
     if let Some(c) = crate::mipmap::coverage(material_cutoff, custom) {
         texture::keep_coverage(&mut images, &from_file, c);
     }
+    let base = images.remove(0);
+    out.mips = images;
+    base
+}
+
+/// The levels the build writes for a 16-bit texture, shown in 8 bits: fills `out.mips` and
+/// `out.mip_chain` and returns level 0. See docs/features/textures.md#16-bit-textures.
+fn r16_mips(base: texture::Gray16, mipmaps: bool, out: &mut Inspection) -> Image {
+    let full = texture::level_count(base.width, base.height);
+    let levels = if mipmaps {
+        texture::mip_chain16(base)
+    } else {
+        vec![base]
+    };
+    out.mip_chain = Some(MipChain {
+        levels: levels
+            .iter()
+            .map(|l| MipLevel {
+                width: l.width,
+                height: l.height,
+                file: None,
+                problem: None,
+            })
+            .collect(),
+        full,
+        ..Default::default()
+    });
+    let mut images: Vec<Image> = levels.iter().map(texture::Gray16::narrowed).collect();
     let base = images.remove(0);
     out.mips = images;
     base

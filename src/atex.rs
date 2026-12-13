@@ -93,6 +93,7 @@ impl Target {
     /// The format's word in a build line (`bc7`, `astc 4x4`, `rgba8`, …).
     pub fn token(self, kind: Kind) -> &'static str {
         match (self.format, kind) {
+            (_, Kind::R16) => "r16",
             (Format::Bc, Kind::Rgba) => "bc7",
             (Format::Bc, Kind::R) => "bc4",
             (Format::Bc, Kind::Rg) => "bc5",
@@ -109,13 +110,16 @@ impl Target {
     }
 }
 
-/// What the images hold: 8-bit RGBA, one or two 8-bit channels, or half-float RGBA.
+/// What the images hold: 8-bit RGBA, one or two 8-bit channels, half-float RGBA, or one
+/// 16-bit channel.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
     Rgba,
     R,
     Rg,
     Hdr,
+    /// Always `R16_UNORM`; see docs/features/textures.md#16-bit-textures.
+    R16,
 }
 
 /// What a texture is for; see docs/spec/atex.bin.md#usage.
@@ -232,6 +236,7 @@ pub const R8G8B8_UNORM: VkFormat = vk(23, "R8G8B8_UNORM", 1, 3, imgio::Format::R
 pub const R8G8B8_SRGB: VkFormat = vk(29, "R8G8B8_SRGB", 1, 3, imgio::Format::Rgb8Srgb);
 pub const R8G8B8A8_UNORM: VkFormat = vk(37, "R8G8B8A8_UNORM", 1, 4, imgio::Format::Rgba8Unorm);
 pub const R8G8B8A8_SRGB: VkFormat = vk(43, "R8G8B8A8_SRGB", 1, 4, imgio::Format::Rgba8Srgb);
+pub const R16_UNORM: VkFormat = vk(70, "R16_UNORM", 1, 2, imgio::Format::R16Unorm);
 pub const R16G16B16_SFLOAT: VkFormat = vk(90, "R16G16B16_SFLOAT", 1, 6, imgio::Format::Rgb16Float);
 pub const R16G16B16A16_SFLOAT: VkFormat =
     vk(97, "R16G16B16A16_SFLOAT", 1, 8, imgio::Format::Rgba16Float);
@@ -245,13 +250,14 @@ pub const ASTC_4X4_SRGB: VkFormat = vk(158, "ASTC_4x4_SRGB_BLOCK", 4, 16, ASTC_S
 pub const ASTC_4X4_SFLOAT: VkFormat = vk(1_000_066_000, "ASTC_4x4_SFLOAT_BLOCK", 4, 16, ASTC_FLOAT);
 
 /// Every format assetc writes.
-pub const VK_FORMATS: [VkFormat; 16] = [
+pub const VK_FORMATS: [VkFormat; 17] = [
     R8_UNORM,
     R8G8_UNORM,
     R8G8B8_UNORM,
     R8G8B8_SRGB,
     R8G8B8A8_UNORM,
     R8G8B8A8_SRGB,
+    R16_UNORM,
     R16G16B16_SFLOAT,
     R16G16B16A16_SFLOAT,
     BC4_UNORM,
@@ -301,6 +307,7 @@ fn layout(format: Format, kind: Kind, srgb: bool) -> (VkFormat, [u8; 4]) {
         (Kind::Hdr, Format::Astc) => (ASTC_4X4_SFLOAT, [0, 1, 2, 3]),
         (Kind::Hdr, Format::Rgba) => (R16G16B16A16_SFLOAT, [0, 1, 2, 3]),
         (Kind::Hdr, Format::Rgb) => (R16G16B16_SFLOAT, [0, 1, 2, NONE]),
+        (Kind::R16, _) => (R16_UNORM, [0, NONE, NONE, NONE]),
     }
 }
 
@@ -342,6 +349,25 @@ pub fn encode_unorm(
     let size = [levels[0].width, levels[0].height, 1];
     let kind = if channels == 1 { Kind::R } else { Kind::Rg };
     encode(target, kind, ColorSpace::Linear, usage, (size, 1), &data)
+}
+
+/// Encodes 16-bit one-channel mip levels as `R16_UNORM`, whatever the target's format; see
+/// docs/features/textures.md#16-bit-textures.
+pub fn encode_r16(usage: Usage, levels: &[crate::texture::Gray16]) -> Result<Vec<u8>, String> {
+    let data: Vec<Vec<u8>> = levels
+        .iter()
+        .map(|l| l.values.iter().flat_map(|v| v.to_le_bytes()).collect())
+        .collect();
+    let data: Vec<&[u8]> = data.iter().map(Vec::as_slice).collect();
+    let size = [levels[0].width, levels[0].height, 1];
+    encode(
+        Target::RGBA,
+        Kind::R16,
+        ColorSpace::Linear,
+        usage,
+        (size, 1),
+        &data,
+    )
 }
 
 /// Encodes one RGBA8 3D texture level, `size` = width, height, depth; `pixels` are depth
@@ -424,10 +450,15 @@ fn encode_with(
     let (vk, swizzle) = layout(target.format, kind, srgb);
     let source_format = match kind {
         Kind::Hdr => imgio::Format::Rgba16Float,
+        Kind::R16 => imgio::Format::R16Unorm,
         _ if srgb => imgio::Format::Rgba8Srgb,
         _ => imgio::Format::Rgba8Unorm,
     };
-    let texel = if kind == Kind::Hdr { 8 } else { 4 };
+    let texel = match kind {
+        Kind::Hdr => 8,
+        Kind::R16 => 2,
+        _ => 4,
+    };
     let options = EncodeOptions {
         quality: target.quality.imgio(),
         ..Default::default()

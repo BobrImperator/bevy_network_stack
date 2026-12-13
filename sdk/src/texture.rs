@@ -26,6 +26,9 @@ pub enum Format {
     R8Unorm,
     /// `VK_FORMAT_R8G8_UNORM` (16): texture paints with two channels.
     Rg8Unorm,
+    /// `VK_FORMAT_R16_UNORM` (70): textures matching `[textures] r16` (height maps),
+    /// little-endian `u16`s.
+    R16Unorm,
     /// `VK_FORMAT_BC7_SRGB_BLOCK` (146): color textures, format `bc`.
     Bc7Srgb,
     /// `VK_FORMAT_BC7_UNORM_BLOCK` (145): linear textures, format `bc`.
@@ -45,7 +48,7 @@ pub enum Format {
 }
 
 impl Format {
-    pub const ALL: [Self; 16] = [
+    pub const ALL: [Self; 17] = [
         Self::Rgba8Srgb,
         Self::Rgba8Unorm,
         Self::Rgb8Srgb,
@@ -54,6 +57,7 @@ impl Format {
         Self::Rgb16Float,
         Self::R8Unorm,
         Self::Rg8Unorm,
+        Self::R16Unorm,
         Self::Bc7Srgb,
         Self::Bc7Unorm,
         Self::Bc4Unorm,
@@ -75,6 +79,7 @@ impl Format {
             Self::Rgb16Float => 90,
             Self::R8Unorm => 9,
             Self::Rg8Unorm => 16,
+            Self::R16Unorm => 70,
             Self::Bc7Srgb => 146,
             Self::Bc7Unorm => 145,
             Self::Bc4Unorm => 139,
@@ -100,7 +105,7 @@ impl Format {
             Self::Rgba16Float => (1, 8),
             Self::Rgb16Float => (1, 6),
             Self::R8Unorm => (1, 1),
-            Self::Rg8Unorm => (1, 2),
+            Self::Rg8Unorm | Self::R16Unorm => (1, 2),
             Self::Bc4Unorm => (4, 8),
             _ => (4, 16),
         }

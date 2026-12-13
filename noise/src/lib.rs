@@ -320,11 +320,7 @@ impl Noise {
     /// A size or parameter out of its range is clamped into it; a parameter of the wrong
     /// kind, or missing, is its default.
     pub fn generate(&self) -> Image {
-        let side = self.size.clamp(MIN_SIZE, MAX_SIZE);
-        let size = side as usize;
-        let params = in_range(self.kind.specs(), &self.params);
-        let mut pixels = generate_field(self.kind, &params, size);
-        apply_modifiers(&self.modifiers, &mut pixels, size, size);
+        let (side, pixels) = self.field();
         Image {
             width: side,
             height: side,
@@ -336,6 +332,27 @@ impl Noise {
                 })
                 .collect(),
         }
+    }
+
+    /// The image's red, `size` × `size` row by row, as 16-bit values `round(R × 65535)`;
+    /// see docs/spec/anoise.md#generated-image.
+    pub fn generate_red16(&self) -> (u32, Vec<u16>) {
+        let (side, pixels) = self.field();
+        let values = pixels
+            .iter()
+            .map(|c| (c[0].clamp(0.0, 1.0) * 65535.0).round() as u16)
+            .collect();
+        (side, values)
+    }
+
+    /// The side and the RGB values of the image, modifiers applied.
+    fn field(&self) -> (u32, Vec<[f64; 3]>) {
+        let side = self.size.clamp(MIN_SIZE, MAX_SIZE);
+        let size = side as usize;
+        let params = in_range(self.kind.specs(), &self.params);
+        let mut pixels = generate_field(self.kind, &params, size);
+        apply_modifiers(&self.modifiers, &mut pixels, size, size);
+        (side, pixels)
     }
 }
 
@@ -993,6 +1010,22 @@ mod tests {
         }
         assert_eq!(GeneratorKind::Fbm.section(), "noise.fbm");
         assert_eq!(GeneratorKind::PerlinWorley.file_stem(), "perlin-worley");
+    }
+
+    #[test]
+    fn red16_is_the_image_in_16_bits() {
+        let noise = Noise {
+            size: 16,
+            ..Noise::new(GeneratorKind::ALL[0])
+        };
+        let image = noise.generate();
+        let (side, values) = noise.generate_red16();
+        assert_eq!((side, values.len()), (16, 256));
+        for (v, p) in values.iter().zip(image.pixels.chunks_exact(4)) {
+            assert_eq!(((u32::from(*v) + 128) / 257) as u8, p[0]);
+        }
+        // More than 256 levels: not 8 bits widened.
+        assert!(values.iter().any(|v| v % 257 != 0));
     }
 
     #[test]

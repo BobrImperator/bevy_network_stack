@@ -112,6 +112,9 @@ pub struct Textures {
     pub no_mipmaps: Vec<String>,
     /// Globs of color LUTs compiled as 3D textures instead of 2D strips.
     pub volume_luts: Vec<String>,
+    /// Globs of textures written as one 16-bit channel; see
+    /// docs/features/textures.md#16-bit-textures.
+    pub r16: Vec<String>,
     /// The GPU format every texture is written in; see docs/features/textures.md#format.
     pub format: crate::atex::Format,
     /// How hard the block encoders try; see docs/features/textures.md#quality.

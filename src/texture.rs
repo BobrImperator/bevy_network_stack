@@ -14,6 +14,7 @@ pub struct Settings {
     linear: GlobSet,
     no_mipmaps: GlobSet,
     volume_luts: GlobSet,
+    r16: GlobSet,
 }
 
 impl Settings {
@@ -22,6 +23,7 @@ impl Settings {
             linear: glob_set(&textures.linear)?,
             no_mipmaps: glob_set(&textures.no_mipmaps)?,
             volume_luts: glob_set(&textures.volume_luts)?,
+            r16: glob_set(&textures.r16)?,
         })
     }
 
@@ -41,6 +43,12 @@ impl Settings {
     /// Whether a color LUT compiles as a 3D texture rather than a strip.
     pub fn volume_lut(&self, source: &str) -> bool {
         self.volume_luts.is_match(source)
+    }
+
+    /// Whether a texture is written as one 16-bit channel; see
+    /// docs/features/textures.md#16-bit-textures.
+    pub fn r16(&self, source: &str) -> bool {
+        self.r16.is_match(source)
     }
 }
 
@@ -67,6 +75,87 @@ pub fn mip_chain(base: Image, color: ColorSpace) -> Vec<Image> {
         }
         let next = downsample(prev, color);
         levels.push(next);
+    }
+}
+
+/// One channel of 16-bit values, row by row; see docs/features/textures.md#16-bit-textures.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Gray16 {
+    pub width: u32,
+    pub height: u32,
+    pub values: Vec<u16>,
+}
+
+impl Gray16 {
+    /// An 8-bit image's red, widened (`v × 257`).
+    pub fn widened(image: &Image) -> Self {
+        Self {
+            width: image.width,
+            height: image.height,
+            values: image
+                .texels()
+                .iter()
+                .map(|t| u16::from(t[0]) * 257)
+                .collect(),
+        }
+    }
+
+    /// As 8-bit gray, for showing.
+    pub fn narrowed(&self) -> Image {
+        let pixels = self
+            .values
+            .iter()
+            .flat_map(|v| {
+                let v = ((u32::from(*v) + 128) / 257) as u8;
+                [v, v, v, 255]
+            })
+            .collect();
+        Image {
+            width: self.width,
+            height: self.height,
+            pixels,
+        }
+    }
+}
+
+/// `base` followed by every smaller level down to 1×1, each box filtered from the one above
+/// as a linear texture's, in 16 bits.
+pub fn mip_chain16(base: Gray16) -> Vec<Gray16> {
+    let mut levels = vec![base];
+    loop {
+        let prev = levels.last().unwrap();
+        if prev.width == 1 && prev.height == 1 {
+            return levels;
+        }
+        let next = downsample16(prev);
+        levels.push(next);
+    }
+}
+
+/// The next smaller level of `src`, as [`downsample`] makes it, rounded half up.
+pub fn downsample16(src: &Gray16) -> Gray16 {
+    let (sw, sh) = (src.width as usize, src.height as usize);
+    let (dw, dh) = ((sw / 2).max(1), (sh / 2).max(1));
+    let mut values = Vec::with_capacity(dw * dh);
+    for y in 0..dh {
+        let (y0, y1) = (y * sh / dh, (y + 1) * sh / dh);
+        for x in 0..dw {
+            let (x0, x1) = (x * sw / dw, (x + 1) * sw / dw);
+            let mut sum = 0u64;
+            for sy in y0..y1 {
+                sum += src.values[sy * sw + x0..sy * sw + x1]
+                    .iter()
+                    .map(|v| u64::from(*v))
+                    .sum::<u64>();
+            }
+            let n = ((x1 - x0) * (y1 - y0)) as u64;
+            values.push(((2 * sum + n) / (2 * n)) as u16);
+        }
+    }
+    Gray16 {
+        width: dw as u32,
+        height: dh as u32,
+        values,
     }
 }
 
@@ -282,6 +371,30 @@ mod tests {
             cutoff,
             method: CoverageMethod::Bilinear,
         }
+    }
+
+    #[test]
+    fn mipmaps_in_16_bits() {
+        // 1000 and 1003 average to 1001.5: rounded up, where 8 bits would have no step at all.
+        let base = Gray16 {
+            width: 3,
+            height: 2,
+            values: vec![1000, 1003, 7, 1000, 1003, 7],
+        };
+        let levels = mip_chain16(base);
+        // Odd width folds the last column in: (2 × 1000 + 2 × 1003 + 2 × 7) / 6 = 670.
+        assert_eq!(levels[1].values, [670]);
+        assert_eq!(levels.len(), level_count(3, 2));
+        let even = Gray16 {
+            width: 2,
+            height: 1,
+            values: vec![1000, 1003],
+        };
+        assert_eq!(downsample16(&even).values, [1002]);
+        let image = Image::from_fn(2, 1, |x, _| [x as u8 * 255, 0, 0, 255]);
+        let wide = Gray16::widened(&image);
+        assert_eq!(wide.values, [0, 65535]);
+        assert_eq!(wide.narrowed().pixels, [0, 0, 0, 255, 255, 255, 255, 255]);
     }
 
     #[test]

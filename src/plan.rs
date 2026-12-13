@@ -71,6 +71,8 @@ pub enum Job {
         /// A mask material's cutoff, kept by the mipmaps; see
         /// docs/features/textures.md#alpha-coverage.
         coverage: Option<f32>,
+        /// Written as one 16-bit channel; see docs/features/textures.md#16-bit-textures.
+        r16: bool,
     },
     /// Sources (relative to `input`) of the R (occlusion), G (roughness), B (metallic) channels.
     Orm { sources: [Option<String>; 3] },
@@ -966,6 +968,15 @@ pub fn plan(input: &Path, config: &config::Config) -> Result<Plan, Error> {
             None if is_noise(Path::new(rel)) => (ColorSpace::Linear, false, true),
             None => (settings.color_space(rel), false, true),
         };
+        // See docs/features/textures.md#16-bit-textures.
+        let r16 = settings.r16(rel) && crate::mipmap::applies_to(Path::new(rel));
+        let color = if r16 { ColorSpace::Linear } else { color };
+        if r16 && chains.remove(rel).is_some() {
+            plan.failures.push(Failure {
+                source: format!("{rel}{}", crate::mipmap::SUFFIX),
+                message: format!("{} is r16, which takes no custom mipmaps", split_dir(rel).1),
+            });
+        }
         // See docs/spec/atex.bin.md#usage.
         let usage = match kind {
             Some(Kind::Gradient) => crate::atex::Usage::Gradient,
@@ -995,6 +1006,7 @@ pub fn plan(input: &Path, config: &config::Config) -> Result<Plan, Error> {
                 alpha: claims.get(rel).and_then(|c| c.alpha.clone()),
                 coverage: claims.get(rel).and_then(|c| c.coverage),
                 custom: chains.remove(rel),
+                r16,
             },
         });
     }

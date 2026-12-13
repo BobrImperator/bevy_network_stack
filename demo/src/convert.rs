@@ -37,6 +37,7 @@ pub fn image(t: &sdk::Texture, support: CompressedImageFormats) -> Result<Image,
         F::Rgb16Float => (TextureFormat::Rgba16Float, &[0x00, 0x3C]),
         F::R8Unorm => (TextureFormat::R8Unorm, &[]),
         F::Rg8Unorm => (TextureFormat::Rg8Unorm, &[]),
+        F::R16Unorm => (TextureFormat::R16Unorm, &[]),
         F::Bc7Srgb | F::Bc7Unorm | F::Bc4Unorm | F::Bc5Unorm | F::Bc6hUfloat => {
             need(CompressedImageFormats::BC, "BC")?;
             let format = match t.format {

@@ -18,6 +18,7 @@ output = "build"
 linear = []
 no_mipmaps = []
 volume_luts = []
+r16 = []
 format = "bc"
 quality = "default"
 
@@ -193,7 +194,7 @@ const GENERAL: [Field; 2] = [
     ),
 ];
 
-const TEXTURES: [Field; 5] = [
+const TEXTURES: [Field; 6] = [
     field(
         Some("textures"),
         "format",
@@ -242,6 +243,16 @@ const TEXTURES: [Field; 5] = [
             "3D LUTs",
             "Color grading LUTs (.cube) built as 3D textures; the others become 2D strips.",
             "grades/**",
+        ],
+    ),
+    field(
+        Some("textures"),
+        "r16",
+        Edit::Globs,
+        [
+            "16-bit",
+            "Textures built as one 16-bit channel (R16_UNORM), uncompressed: height maps and other data that 8 bits would band. 16-bit PNGs and noise keep their precision, and so do their mipmaps.",
+            "terrain/**",
         ],
     ),
 ];
