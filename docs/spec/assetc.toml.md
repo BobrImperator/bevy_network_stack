@@ -35,6 +35,7 @@ for glob syntax and what each setting does.
 | `linear`     | array of strings | `[]`    | Globs of textures holding linear data, not sRGB color. |
 | `no_mipmaps` | array of strings | `[]`    | Globs of textures written without mipmaps.        |
 | `volume_luts` | array of strings | `[]`   | Globs of color LUTs (`*.cube`) compiled as 3D textures instead of 2D strips, see [`lut.md`](../features/lut.md#build). |
+| `r16`        | array of strings | `[]`    | Globs of textures written as one 16-bit channel (`R16_UNORM`), for height maps and other data, see [`textures.md`](../features/textures.md#16-bit-textures). |
 | `format`     | string           | `"bc"`  | GPU format of every texture: `"bc"`, `"astc"`, `"rgba"` or `"rgb"`, see [`textures.md`](../features/textures.md#format). Usually set per [target](#targets). |
 | `quality`    | string           | `"default"` | How hard `bc` and `astc` encoders try: `"fastest"`, `"fast"`, `"default"`, `"high"` or `"best"`, see [`textures.md`](../features/textures.md#quality). |
 

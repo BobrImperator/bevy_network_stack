@@ -66,7 +66,7 @@ directory, so a game can ship a pack and develop against loose files.
 
 `texture::Format` names every format of the [texture
 formats](textures.md#format): `Rgba8Srgb`, `Rgba8Unorm`, `Rgb8Srgb`,
-`Rgb8Unorm`, `R8Unorm`, `Rg8Unorm`, `Rgba16Float`, `Rgb16Float`,
+`Rgb8Unorm`, `R8Unorm`, `Rg8Unorm`, `R16Unorm`, `Rgba16Float`, `Rgb16Float`,
 `Bc7Srgb`, `Bc7Unorm`, `Bc4Unorm`, `Bc5Unorm`, `Bc6hUfloat`, `Astc4x4Srgb`,
 `Astc4x4Unorm` and `Astc4x4Float`. `Format::vk_format()` is its `VkFormat`
 value (the file's `format`), `Format::block()` the block size in texels and

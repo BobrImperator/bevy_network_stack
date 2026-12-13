@@ -113,6 +113,9 @@ parse, both tabs show the error instead.
 - Generated noise is **linear** (data) unless it fills an sRGB material slot
   (base color, emissive); the `[textures] linear` globs do not apply to it.
   `no_mipmaps` applies as usual.
+- A noise matching [`[textures] r16`](textures.md#16-bit-textures) is
+  written as one 16-bit channel from its floating-point values (red), not
+  through 8 bits, with 16-bit mipmaps: smooth terrain heights.
 - An invalid file fails like an undecodable image: the build reports
   `<path>: <error>` and writes no manifest.
 

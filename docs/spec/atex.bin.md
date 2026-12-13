@@ -95,7 +95,9 @@ space; R, RG and HDR textures are always linear.
 | `rgb`    | `R8G8B8_SRGB` / `R8G8B8_UNORM` | `R8_UNORM` | `R8G8_UNORM` | `R16G16B16_SFLOAT` |
 
 Lookup textures (gradients, palettes, color LUTs, a model's vertex color
-textures) are `R8G8B8A8` whatever the format.
+textures) are `R8G8B8A8` whatever the format. Textures matching `[textures]
+r16` (see [`textures.md`](../features/textures.md#16-bit-textures)) are
+`R16_UNORM` whatever the format.
 
 Every format assetc writes, with the values of other APIs for loaders that
 do not use Vulkan (`—` where the API has no such format):
@@ -108,6 +110,7 @@ do not use Vulkan (`—` where the API has no such format):
 | `R8G8B8_SRGB`          | 29  | 3 | — | — |
 | `R8G8B8A8_UNORM`       | 37  | 4 | 28 `R8G8B8A8_UNORM` | `Rgba8Unorm` |
 | `R8G8B8A8_SRGB`        | 43  | 4 | 29 `R8G8B8A8_UNORM_SRGB` | `Rgba8UnormSrgb` |
+| `R16_UNORM`            | 70  | 2 | 56 `R16_UNORM` | `R16Unorm` (with `Features::TEXTURE_FORMAT_16BIT_NORM`) |
 | `R16G16B16_SFLOAT`     | 90  | 6 | — | — |
 | `R16G16B16A16_SFLOAT`  | 97  | 8 | 10 `R16G16B16A16_FLOAT` | `Rgba16Float` |
 | `BC4_UNORM_BLOCK`      | 139 | 8 | 80 `BC4_UNORM` | `Bc4RUnorm` |
@@ -122,7 +125,8 @@ do not use Vulkan (`—` where the API has no such format):
 The three-channel formats (`R8G8B8*`, `R16G16B16_SFLOAT`, from `rgb`) are
 for engines that keep them; most GPUs need a fourth channel added on upload.
 Half floats are IEEE 754 binary16. Plain texels store their channels in
-order (`R G B A`), one byte each (two for half floats).
+order (`R G B A`), one byte each (two for half floats and `R16_UNORM`,
+little-endian; `65535` is 1).
 
 ## Swizzle
 
@@ -136,7 +140,7 @@ the texture has no such channel. Its channels are those before the first
 |---------|---------|-----------|
 | RGBA    | all `R8G8B8A8`, BC7, ASTC LDR | `0 1 2 3` |
 | RGB (alpha dropped) | `R8G8B8`, `R16G16B16_SFLOAT` | `0 1 2 255` |
-| R       | `R8`, BC4, ASTC (stored as `R R R 1`) | `0 255 255 255` |
+| R       | `R8`, `R16_UNORM`, BC4, ASTC (stored as `R R R 1`) | `0 255 255 255` |
 | RG      | `R8G8`, BC5 | `0 1 255 255` |
 | RG      | ASTC (stored as `R R R G`, which ASTC compresses best) | `0 3 255 255` |
 | HDR     | `R16G16B16A16_SFLOAT`, ASTC HDR (alpha 1) | `0 1 2 3` |

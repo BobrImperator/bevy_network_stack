@@ -70,7 +70,7 @@ Editors:
 | General | `input` | text (default target only; for a named target shown disabled, "Shared by every target") |
 | General | `output` | text |
 | Textures | `format`, `quality` | dropdown of the values the spec allows |
-| Textures | `linear`, `no_mipmaps`, `volume_luts` | glob list |
+| Textures | `linear`, `no_mipmaps`, `volume_luts`, `r16` | glob list |
 | Fonts | `msdf` | glob list |
 | Meshes | `meshlet_max_vertices`, `meshlet_max_triangles`, `lod_attempts` | integer drag field within the spec's range (`meshlet_max_triangles` in steps of 4) |
 | Meshes | `meshlet_cone_weight`, `lod_error`, `lod_error_step`, `lod_uv_weight`, `lod_normal_weight` | number drag field within the spec's range |
@@ -134,6 +134,7 @@ Settings (name, key, help, example):
 | Linear data | `linear` | Textures holding data rather than color (normal maps, masks) are stored linear instead of sRGB. Textures used by a material take this from their slot. | `**/*_n.png` |
 | Without mipmaps | `no_mipmaps` | Textures built with no mipmaps: only the full-size image, no smaller copies. For UI and pixel art drawn at their own size; every other texture gets a full mip chain. | `ui/**` |
 | 3D LUTs | `volume_luts` | Color grading LUTs (.cube) built as 3D textures; the others become 2D strips. | `grades/**` |
+| 16-bit | `r16` | Textures built as one 16-bit channel (R16_UNORM), uncompressed: height maps and other data that 8 bits would band. 16-bit PNGs and noise keep their precision, and so do their mipmaps. | `terrain/**` |
 | Multi-channel (MSDF) | `msdf` | Fonts built with a multi-channel atlas (MSDF), which keeps glyph corners sharp when text is drawn large. Your text shader must take the median of R, G and B; every other font gets a single-channel atlas (SDF). | `ui/**` |
 | Meshlet vertices | `meshlet_max_vertices` | Most vertices in one meshlet, 3–256 (default 64). Match the output limit of your mesh shader. | |
 | Meshlet triangles | `meshlet_max_triangles` | Most triangles in one meshlet, 4–512 in steps of 4 (default 124). | |

@@ -137,6 +137,7 @@ is set). Levels from files are written as they are.
   | the texture is a gradient or palette | `gradients and palettes have no mipmaps` |
   | the texture is only packed into another one (an ORM or a custom material's pack) | `<texture> is only packed into another texture, which generates its mipmaps` |
   | the texture is itself a level of another | `<texture> is a mip level of <other texture>` |
+  | the texture matches [`r16`](textures.md#16-bit-textures) | `<texture> is r16, which takes no custom mipmaps` |
   | a chosen file is missing or not a texture source | `level <n> = "<path>" is not a texture source in input` |
   | two files by name for one level | `level <n> has two files by name: <a> and <b>` |
 
@@ -234,6 +235,7 @@ cutoff when the levels keep [alpha coverage](#alpha-coverage)
 ## Not yet
 
 - Custom levels for packed textures (ORM, a custom material's packs),
+  [16-bit textures](textures.md#16-bit-textures),
   atlases, cubemaps and a model's embedded textures.
 - Resizing a level file that is not the level's size, and other filters
   (Kaiser) for generated levels. Alpha coverage for a model's textures,

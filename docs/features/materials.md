@@ -181,7 +181,10 @@ spaces.
 | `alpha_cutoff`       | `0.5`                                       |
 | `double_sided`       | `false`                                     |
 
-Height is stored as height: white is high. Engines that expect a depth map
+Height is stored as height: white is high. A height map built in 8 bits
+bands under strong parallax or displacement; match it in
+[`[textures] r16`](textures.md#16-bit-textures) (`r16 = ["**/*.h.png"]`)
+to write it as 16 bits from a 16-bit PNG or a noise. Engines that expect a depth map
 (e.g. Bevy's `depth_map`) use `1 - height`.
 
 ## IDs and outputs

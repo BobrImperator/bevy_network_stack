@@ -125,7 +125,8 @@ order where present):
 ## Generated image
 
 `size × size` pixels, each an RGB value in `0..1`, stored as 8-bit
-`round(c × 255)` with `A = 255`. Every generator except `noise/curl` produces
+`round(c × 255)` with `A = 255` (as 16-bit `round(R × 65535)`, red only, for
+a texture matching [`[textures] r16`](../features/textures.md#16-bit-textures)). Every generator except `noise/curl` produces
 gray (`R = G = B`). Everything tiles seamlessly, since every lattice has a
 whole number of cells across the image (`pattern/checkerboard` when `cells_x`
 and `cells_y` are even).

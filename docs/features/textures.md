@@ -26,6 +26,7 @@ no_mipmaps = ["ui/**"]
 | `linear`     | linear data (normal, roughness, masks, …)    | sRGB color                 |
 | `no_mipmaps` | base level only                              | full mip chain             |
 | `volume_luts` | color LUT (`*.cube`) as a 3D texture, see [`lut.md`](lut.md#build) | 2D strip |
+| `r16`        | one channel of 16 bits, `R16_UNORM`, see [16-bit textures](#16-bit-textures) | as `format` says |
 
 Two more keys are not glob lists: `format` (see [Format](#format)) and
 `quality` (see [Quality](#quality)).
@@ -217,6 +218,55 @@ for the `bilinear` method, when the rule applies.
 The `bilinear` method samples `W × H` per level, so it takes longer: about
 a second for a 4096 × 4096 texture.
 
+## 16-bit textures
+
+Height maps, terrain heightfields and other data that 8 bits would band
+are written as one 16-bit channel when they match a `[textures] r16`
+pattern:
+
+```toml
+[textures]
+r16 = ["terrain/**", "**/*.h.png"]
+```
+
+- The texture is written as `R16_UNORM` (one channel, two bytes a texel,
+  no compression) whatever [`format`](#format) says: BC4 and ASTC keep
+  about 8 bits, which is what the setting is there to avoid.
+- It is linear, whatever `linear` or a material slot says.
+- Its value is the source's red channel (a grayscale image's gray):
+  - a **16-bit PNG** gives its own 16-bit values;
+  - an **8-bit** image (PNG, JPEG, TGA) gives `v × 257` (`255` →
+    `65535`), so it matches what an 8-bit texture would sample but has
+    no more detail;
+  - an **`.anoise`** is [generated](noise.md) in floating point and stored
+    as `round(clamp(v, 0, 1) × 65535)`, never through 8 bits.
+  [Modifiers](#modifiers) (an image's `.amod`, a noise's own) run on
+  `value / 65535` and are stored the same way.
+- **Mipmaps** are made from the previous level's 16-bit values with the
+  [box filter](#mipmaps) of linear textures, rounded to the nearest 16-bit
+  value (halves up). `no_mipmaps` still applies.
+- It applies to textures built from an image or an `.anoise` file, on their
+  own or in a [material](materials.md) slot (the `height` slot is the usual
+  one: `brick.h.png`; its usage stays `height`). It does not apply to
+  gradients, palettes, LUTs, atlases, fonts, HDR files or a model's
+  textures, nor to sources only packed into another texture (an ORM
+  input, an opacity file packed into a base color, a custom material's
+  packs); patterns that match those are ignored.
+- A texture with an [`.amipmap`](mipmaps.md) fails at its `.amipmap`:
+  `<texture> is r16, which takes no custom mipmaps`.
+- Alpha is dropped, so it has no [alpha coverage](#alpha-coverage).
+- The CLI line reads `(r16, linear, 11 levels)`.
+- Changing `r16` rebuilds the textures whose match changes.
+
+A shader samples it as any one-channel texture (`.r`, `0` to `1`). See
+[`atex.bin.md`](../spec/atex.bin.md#formats) for the format's values in
+Vulkan, D3D and wgpu (where it needs the `TEXTURE_FORMAT_16BIT_NORM`
+feature).
+
+The Inspector shows such a source in 8 bits (the canvas, the Mipmaps tab);
+its Info tab's **Format** row says `R16_UNORM, from 16 bits` (a 16-bit PNG,
+or an `.anoise`) or `R16_UNORM, from 8 bits`.
+
 ## Modifiers
 
 A `.png` / `.jpg` / `.jpeg` / `.tga` in `input` can carry the same modifier stack as
@@ -253,5 +303,5 @@ textures/rock.png -> textures/rock.atex.bin (bc7, srgb, 9 levels, 2 custom)
 
 The first word is the format written: `bc7`, `bc4`, `bc5`, `bc6h`,
 `astc 4x4`, `astc 4x4 hdr`, `rgba8`, `rgb8`, `r8`,
-`rg8`, `rgba16f` or `rgb16f`. The last one has an
+`rg8`, `r16`, `rgba16f` or `rgb16f`. The last one has an
 [`.amipmap`](mipmaps.md#build): two of its levels come from files.
