@@ -1,10 +1,11 @@
-//! Distance maps of texture paints: how far every spot of a model is from a point on it,
-//! along the surface or in a straight line; see docs/features/texture-paint.md#distance-map.
+//! Distance maps: how far every spot of a model is from a point on it, along the surface or
+//! in a straight line, and that field as a texture channel; see
+//! [texture-paint.md](https://github.com/qbart/assetc/blob/main/docs/features/texture-paint.md#distance-map).
 
 use std::cmp::Reverse;
 use std::collections::{BinaryHeap, HashMap};
 
-use bevy::math::{Vec2, Vec3};
+use matma::{float2, float3};
 
 /// How a distance is measured.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -50,7 +51,7 @@ pub struct Point {
 pub struct Part<'a> {
     /// Its glTF mesh and primitive.
     pub id: Option<(u32, u32)>,
-    pub positions: &'a [Vec3],
+    pub positions: &'a [[f32; 3]],
     /// Triangle lists, as indices into `positions`.
     pub indices: &'a [usize],
     /// `TEXCOORD_0` per vertex, when it has it.
@@ -59,9 +60,9 @@ pub struct Part<'a> {
 
 impl Part<'_> {
     /// The corners of triangle `t`, `None` when it has none or an index is out of range.
-    fn triangle(&self, t: usize) -> Option<([usize; 3], [Vec3; 3])> {
+    fn triangle(&self, t: usize) -> Option<([usize; 3], [float3; 3])> {
         let corners: [usize; 3] = self.indices.get(t * 3..t * 3 + 3)?.try_into().ok()?;
-        let [a, b, c] = corners.map(|i| self.positions.get(i).copied());
+        let [a, b, c] = corners.map(|i| self.positions.get(i).map(|p| float3::from_array(*p)));
         Some((corners, [a?, b?, c?]))
     }
 
@@ -71,7 +72,7 @@ impl Part<'_> {
 }
 
 /// Where `point` is on `parts`: the part, the triangle in it and the position.
-pub fn locate(parts: &[Part], point: &Point) -> Option<(usize, usize, Vec3)> {
+pub fn locate(parts: &[Part], point: &Point) -> Option<(usize, usize, [f32; 3])> {
     let part = parts
         .iter()
         .position(|p| p.id == Some((point.mesh, point.primitive)))?;
@@ -80,13 +81,13 @@ pub fn locate(parts: &[Part], point: &Point) -> Option<(usize, usize, Vec3)> {
     Some((
         part,
         point.triangle as usize,
-        a * (1.0 - k1 - k2) + b * k1 + c * k2,
+        (a * (1.0 - k1 - k2) + b * k1 + c * k2).to_array(),
     ))
 }
 
 /// The distances of a model's surface from a point on it.
 pub struct Field {
-    origin: Vec3,
+    origin: float3,
     /// The part and triangle the point lies in.
     home: (usize, usize),
     /// Along the surface: the mesh and how far each of its nodes is.
@@ -96,13 +97,14 @@ pub struct Field {
 }
 
 /// Measures `parts` from `origin`, a point in triangle `home.1` of part `home.0`.
-pub fn measure(parts: &[Part], origin: Vec3, home: (usize, usize), measure: Measure) -> Field {
+pub fn measure(parts: &[Part], origin: [f32; 3], home: (usize, usize), measure: Measure) -> Field {
+    let origin = float3::from_array(origin);
     let (surface, farthest) = match measure {
         Measure::Straight => {
             let farthest = parts
                 .iter()
                 .flat_map(|part| part.indices.iter().filter_map(|&i| part.positions.get(i)))
-                .map(|p| p.distance(origin))
+                .map(|p| float3::from_array(*p).distance(origin))
                 .filter(|d| d.is_finite())
                 .fold(0.0, f32::max);
             (None, farthest)
@@ -142,7 +144,7 @@ const UNUSED: u32 = u32::MAX;
 struct Welded {
     /// How many nodes are vertices: the first ones.
     vertices: usize,
-    positions: Vec<Vec3>,
+    positions: Vec<float3>,
     /// Per node: the nodes it reaches straight and how far they are.
     edges: Vec<Vec<(u32, f32)>>,
     /// Per part, per triangle: the `stride` nodes on its edges, its corners first;
@@ -157,7 +159,7 @@ struct Welded {
 impl Welded {
     fn new(parts: &[Part]) -> Self {
         // The vertices, and the triangles between them.
-        let mut positions: Vec<Vec3> = Vec::new();
+        let mut positions: Vec<float3> = Vec::new();
         let mut by_position: HashMap<[u32; 3], u32> = HashMap::new();
         let mut triangles: Vec<Vec<Option<[u32; 3]>>> = Vec::new();
         for part in parts {
@@ -288,7 +290,7 @@ impl Welded {
 /// vertices and how far apart they are; see docs/features/texture-paint.md#measure.
 /// `touching` holds the vertices of each part. Each round joins every part to its nearest
 /// neighbor (Borůvka), the nearest vertices found through a grid.
-fn bridges(positions: &[Vec3], mut parts: Sets) -> Vec<(u32, u32, f32)> {
+fn bridges(positions: &[float3], mut parts: Sets) -> Vec<(u32, u32, f32)> {
     let n = positions.len();
     let mut out = Vec::new();
     if n == 0 || parts.count == 1 {
@@ -366,7 +368,7 @@ impl Sets {
 
 /// Vertices sorted into the cells of a grid over their bounds, to find near ones.
 struct Grid {
-    min: Vec3,
+    min: float3,
     cell: f32,
     dims: [usize; 3],
     cells: Vec<Vec<u32>>,
@@ -377,15 +379,19 @@ const EMPTY: u32 = u32::MAX;
 const MIXED: u32 = u32::MAX - 1;
 
 impl Grid {
-    fn new(positions: &[Vec3]) -> Self {
-        let (mut min, mut max) = (Vec3::INFINITY, Vec3::NEG_INFINITY);
+    fn new(positions: &[float3]) -> Self {
+        let (mut min, mut max) = (
+            float3::splat(f32::INFINITY),
+            float3::splat(f32::NEG_INFINITY),
+        );
         for &p in positions {
             (min, max) = (min.min(p), max.max(p));
         }
         // About four vertices a cell, and few enough cells to walk them all when the
         // nearest neighbor is far.
         let per_axis = ((positions.len() as f32 / 4.0).cbrt().ceil() as usize).clamp(1, 24);
-        let cell = ((max - min).max_element() / per_axis as f32).max(1e-12);
+        let [dx, dy, dz] = (max - min).to_array();
+        let cell = (dx.max(dy).max(dz) / per_axis as f32).max(1e-12);
         let dims = ((max - min) / cell)
             .to_array()
             .map(|d| (d.floor() as usize + 1).min(per_axis + 1));
@@ -403,7 +409,7 @@ impl Grid {
         grid
     }
 
-    fn cell_of(&self, p: Vec3) -> [usize; 3] {
+    fn cell_of(&self, p: float3) -> [usize; 3] {
         let at = ((p - self.min) / self.cell).to_array();
         [0, 1, 2].map(|k| (at[k].floor().max(0.0) as usize).min(self.dims[k] - 1))
     }
@@ -435,7 +441,7 @@ impl Grid {
     /// nearest to `v`, looking no farther than `best` reaches.
     fn nearest_other(
         &self,
-        positions: &[Vec3],
+        positions: &[float3],
         roots: &[u32],
         single: &[u32],
         v: u32,
@@ -508,7 +514,7 @@ pub fn rasterize(parts: &[Part], field: &Field, range: f32, size: u32) -> Vec<u8
                 continue;
             };
             let [Some(t0), Some(t1), Some(t2)] =
-                corners.map(|i| uvs.get(i).map(|&[u, v]| Vec2::new(u * s, v * s)))
+                corners.map(|i| uvs.get(i).map(|&[u, v]| float2::new(u * s, v * s)))
             else {
                 continue;
             };
@@ -564,10 +570,10 @@ impl Raster {
     /// Fills the texels of the triangle with corners `t` (in texels; coordinates repeat) with
     /// `value` of their barycentric coordinates. A texel inside a triangle wins over one
     /// just outside another, and of two alike the smaller value.
-    fn triangle(&mut self, [t0, t1, t2]: [Vec2; 3], value: impl Fn([f32; 3]) -> f32) {
+    fn triangle(&mut self, [t0, t1, t2]: [float2; 3], value: impl Fn([f32; 3]) -> f32) {
         let size = self.size as i64;
         let (f1, f2) = (t1 - t0, t2 - t0);
-        let area = f1.perp_dot(f2);
+        let area = perp_dot(f1, f2);
         if area.abs() < 1e-9 || !area.is_finite() {
             return;
         }
@@ -582,9 +588,9 @@ impl Raster {
         let lengths = [(t2 - t1).length(), (t0 - t2).length(), (t1 - t0).length()];
         for y in y0..=y1 {
             for x in x0..=x1 {
-                let c = Vec2::new(x as f32 + 0.5, y as f32 + 0.5);
-                let l1 = (c - t0).perp_dot(f2) / area;
-                let l2 = f1.perp_dot(c - t0) / area;
+                let c = float2::new(x as f32 + 0.5, y as f32 + 0.5);
+                let l1 = perp_dot(c - t0, f2) / area;
+                let l2 = perp_dot(f1, c - t0) / area;
                 let ls = [1.0 - l1 - l2, l1, l2];
                 let cover = if ls.iter().all(|&l| l >= 0.0) {
                     2
@@ -605,8 +611,15 @@ impl Raster {
     }
 }
 
+/// `a` × `b` of two 2D vectors: twice the signed area of the triangle they span.
+fn perp_dot(a: float2, b: float2) -> f32 {
+    a.x * b.y - a.y * b.x
+}
+
 /// The barycentric coordinates of `p`, a point in the plane of triangle `a b c`.
-pub fn barycentric(p: Vec3, [a, b, c]: [Vec3; 3]) -> [f32; 3] {
+pub fn barycentric(p: [f32; 3], triangle: [[f32; 3]; 3]) -> [f32; 3] {
+    let [a, b, c] = triangle.map(float3::from_array);
+    let p = float3::from_array(p);
     let (e1, e2, v) = (b - a, c - a, p - a);
     let (d11, d12, d22) = (e1.dot(e1), e1.dot(e2), e2.dot(e2));
     let (d1, d2) = (v.dot(e1), v.dot(e2));
@@ -626,12 +639,12 @@ mod tests {
     /// A strip of `n` unit squares along x in the XY plane, two triangles each, its own
     /// four vertices per square (so squares meet only by position), mapped onto the texture
     /// left to right.
-    fn strip(n: usize, at: Vec3) -> (Vec<Vec3>, Vec<usize>, Vec<[f32; 2]>) {
+    fn strip(n: usize, at: float3) -> (Vec<[f32; 3]>, Vec<usize>, Vec<[f32; 2]>) {
         let (mut positions, mut indices, mut uvs) = (Vec::new(), Vec::new(), Vec::new());
         for i in 0..n {
             let first = positions.len();
             for (x, y) in [(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)] {
-                positions.push(at + Vec3::new(i as f32 + x, y, 0.0));
+                positions.push((at + float3::new(i as f32 + x, y, 0.0)).to_array());
                 uvs.push([(i as f32 + x) / n as f32, 1.0 - y]);
             }
             indices.extend([0, 1, 2, 0, 2, 3].map(|k| first + k));
@@ -639,7 +652,7 @@ mod tests {
         (positions, indices, uvs)
     }
 
-    fn part<'a>(id: u32, mesh: &'a (Vec<Vec3>, Vec<usize>, Vec<[f32; 2]>)) -> Part<'a> {
+    fn part<'a>(id: u32, mesh: &'a (Vec<[f32; 3]>, Vec<usize>, Vec<[f32; 2]>)) -> Part<'a> {
         Part {
             id: Some((id, 0)),
             positions: &mesh.0,
@@ -650,7 +663,7 @@ mod tests {
 
     #[test]
     fn locates_points_in_their_triangle() {
-        let mesh = strip(2, Vec3::ZERO);
+        let mesh = strip(2, float3::ZERO);
         let parts = [part(3, &mesh)];
         // The second triangle of the second square: corners 4, 6, 7.
         let point = Point {
@@ -661,7 +674,7 @@ mod tests {
         };
         let (part, triangle, at) = locate(&parts, &point).unwrap();
         assert_eq!((part, triangle), (0, 3));
-        assert_eq!(at, Vec3::new(1.5, 1.0, 0.0));
+        assert_eq!(at, [1.5, 1.0, 0.0]);
         assert!(locate(&parts, &Point { mesh: 4, ..point }).is_none());
         assert!(
             locate(
@@ -679,22 +692,18 @@ mod tests {
     fn the_surface_way_goes_through_seams_and_around() {
         // A U: two strips of four squares, joined at their right ends by a third going up.
         // The left ends are 2 apart in a straight line and 4 + 2 + 4 along the surface.
-        let low = strip(4, Vec3::ZERO);
-        let high = strip(4, Vec3::new(0.0, 2.0, 0.0));
+        let low = strip(4, float3::ZERO);
+        let high = strip(4, float3::new(0.0, 2.0, 0.0));
         let side = {
-            let positions = vec![
-                Vec3::new(4.0, 1.0, 0.0),
-                Vec3::new(4.0, 2.0, 0.0),
-                Vec3::new(4.0, 1.5, 1.0),
-            ];
+            let positions = vec![[4.0, 1.0, 0.0], [4.0, 2.0, 0.0], [4.0, 1.5, 1.0]];
             (positions, vec![0, 1, 2], vec![[0.0, 0.0]; 3])
         };
         let parts = [part(0, &low), part(1, &high), part(2, &side)];
-        let origin = Vec3::new(0.0, 0.0, 0.0);
+        let origin = [0.0; 3];
         let field = measure(&parts, origin, (0, 0), Measure::Surface);
         let (mesh, distances) = field.surface.as_ref().unwrap();
         let node = mesh.face(1, 1)[2];
-        assert_eq!(mesh.positions[node as usize], Vec3::new(0.0, 3.0, 0.0));
+        assert_eq!(mesh.positions[node as usize], float3::new(0.0, 3.0, 0.0));
         // Across the low strip to (4, 1), up the side's edge to (4, 2) and across the high
         // strip: 2 × √17 + 1 at best, 10.4 along the triangles' edges alone. Squares meet
         // only by position.
@@ -708,17 +717,17 @@ mod tests {
     #[test]
     fn parts_that_do_not_touch_are_bridged_by_their_nearest_vertices() {
         // Three strips in a row with gaps of 0.5 and 0.25, and a far one.
-        let a = strip(1, Vec3::ZERO);
-        let b = strip(1, Vec3::new(1.5, 0.0, 0.0));
-        let c = strip(1, Vec3::new(2.75, 0.0, 0.0));
-        let d = strip(1, Vec3::new(2.75, 40.0, 0.0));
+        let a = strip(1, float3::ZERO);
+        let b = strip(1, float3::new(1.5, 0.0, 0.0));
+        let c = strip(1, float3::new(2.75, 0.0, 0.0));
+        let d = strip(1, float3::new(2.75, 40.0, 0.0));
         let parts = [part(0, &a), part(1, &b), part(2, &c), part(3, &d)];
-        let field = measure(&parts, Vec3::ZERO, (0, 0), Measure::Surface);
+        let field = measure(&parts, [0.0; 3], (0, 0), Measure::Surface);
         let (mesh, distances) = field.surface.as_ref().unwrap();
         // To the far strip's lower right corner: across the three strips and their gaps,
         // then 39 up; a little more or less by where the gaps are crossed.
         let node = mesh.face(3, 0)[1];
-        assert_eq!(mesh.positions[node as usize], Vec3::new(3.75, 40.0, 0.0));
+        assert_eq!(mesh.positions[node as usize], float3::new(3.75, 40.0, 0.0));
         let way = distances[node as usize];
         assert!((42.0..45.0).contains(&way), "{way}");
         assert!(distances.iter().all(|d| d.is_finite()));
@@ -732,9 +741,13 @@ mod tests {
         // A grid of separate triangles, like leaf cards.
         let mut meshes = Vec::new();
         for i in 0..400 {
-            let at = Vec3::new((i % 20) as f32 * 3.0, (i / 20) as f32 * 3.0, (i % 7) as f32);
+            let at = float3::new((i % 20) as f32 * 3.0, (i / 20) as f32 * 3.0, (i % 7) as f32);
             meshes.push((
-                vec![at, at + Vec3::X, at + Vec3::Y],
+                vec![
+                    at.to_array(),
+                    (at + float3::X).to_array(),
+                    (at + float3::Y).to_array(),
+                ],
                 vec![0, 1, 2],
                 vec![[0.0, 0.0]; 3],
             ));
@@ -744,7 +757,7 @@ mod tests {
             .enumerate()
             .map(|(i, m)| part(i as u32, m))
             .collect();
-        let field = measure(&parts, Vec3::ZERO, (0, 0), Measure::Surface);
+        let field = measure(&parts, [0.0; 3], (0, 0), Measure::Surface);
         let (mesh, distances) = field.surface.as_ref().unwrap();
         assert!(distances.iter().all(|d| d.is_finite()));
         // No shorter than the straight line.
@@ -756,10 +769,10 @@ mod tests {
 
     #[test]
     fn channels_fill_from_near_to_far() {
-        let mesh = strip(4, Vec3::ZERO);
+        let mesh = strip(4, float3::ZERO);
         let parts = [part(0, &mesh)];
         // The point: the middle of the left edge.
-        let origin = Vec3::new(0.0, 0.5, 0.0);
+        let origin = [0.0, 0.5, 0.0];
         for kind in Measure::ALL {
             let field = measure(&parts, origin, (0, 1), kind);
             let values = rasterize(&parts, &field, 4.0, 16);
@@ -790,9 +803,9 @@ mod tests {
 
     #[test]
     fn barycentric_coordinates_weigh_the_corners() {
-        let t = [Vec3::ZERO, Vec3::X * 2.0, Vec3::Y * 2.0];
-        assert_eq!(barycentric(Vec3::ZERO, t), [1.0, 0.0, 0.0]);
-        assert_eq!(barycentric(Vec3::new(1.0, 1.0, 0.0), t), [0.0, 0.5, 0.5]);
-        assert_eq!(barycentric(Vec3::new(0.5, 0.0, 0.0), t), [0.75, 0.25, 0.0]);
+        let t = [[0.0; 3], [2.0, 0.0, 0.0], [0.0, 2.0, 0.0]];
+        assert_eq!(barycentric([0.0; 3], t), [1.0, 0.0, 0.0]);
+        assert_eq!(barycentric([1.0, 1.0, 0.0], t), [0.0, 0.5, 0.5]);
+        assert_eq!(barycentric([0.5, 0.0, 0.0], t), [0.75, 0.25, 0.0]);
     }
 }

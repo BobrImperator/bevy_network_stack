@@ -351,6 +351,7 @@ dependencies = [
  "assetc-collider",
  "assetc-colors",
  "assetc-ibl",
+ "assetc-mesh",
  "assetc-mips",
  "assetc-noise",
  "base64 0.23.1",
@@ -386,6 +387,13 @@ dependencies = [
 [[package]]
 name = "assetc-ibl"
 version = "0.8.0"
+
+[[package]]
+name = "assetc-mesh"
+version = "0.8.0"
+dependencies = [
+ "matma",
+]
 
 [[package]]
 name = "assetc-mips"

@@ -379,7 +379,7 @@ pub struct Preview3d {
     /// What the last [`DistanceJob`] did, for the UI to take.
     pub paint_distance_done: Option<DistanceDone>,
     /// A point of the paint to report in `paint_point_at` this frame.
-    pub paint_point: Option<crate::distance_map::Point>,
+    pub paint_point: Option<assetc_mesh::distance::Point>,
     /// Where `paint_point` is on the model as posed; written by [`paint_surface`].
     pub paint_point_at: Option<Vec3>,
 }
@@ -391,8 +391,8 @@ pub struct DistanceJob {
     /// the model.
     pub pick: Option<(usize, Vec3, Vec3)>,
     /// Channels and the points to measure them from.
-    pub fills: Vec<(usize, crate::distance_map::Point)>,
-    pub measure: crate::distance_map::Measure,
+    pub fills: Vec<(usize, assetc_mesh::distance::Point)>,
+    pub measure: assetc_mesh::distance::Measure,
     /// The distance stored as 1, in the model's units; 0: the farthest spot's.
     pub range: f32,
 }
@@ -401,7 +401,7 @@ pub struct DistanceJob {
 #[derive(Clone, Debug, Default)]
 pub struct DistanceDone {
     /// The channel picked for and its point, when the ray hit a glTF primitive.
-    pub picked: Option<(usize, crate::distance_map::Point)>,
+    pub picked: Option<(usize, assetc_mesh::distance::Point)>,
     /// The channels filled, each with its farthest spot's distance in the model's units.
     pub filled: Vec<(usize, f32)>,
 }
@@ -3137,7 +3137,7 @@ fn paint_surface(
     meshes: Res<Assets<Mesh>>,
     bindposes: Res<Assets<SkinnedMeshInverseBindposes>>,
 ) {
-    use crate::distance_map::{Part, Point, barycentric};
+    use assetc_mesh::distance::{Part, Point, barycentric};
     let ray = preview.paint_ray.take();
     let probe = preview.paint_probe.take();
     let job = preview.paint_distance.take();
@@ -3186,17 +3186,24 @@ fn paint_surface(
         nearest
     };
     let triangle = |m: usize, i: usize| &posed[m].indices.as_chunks::<3>().0[i];
+    // assetc-mesh takes plain arrays.
+    let worlds: Vec<Vec<[f32; 3]>> = posed
+        .iter()
+        .map(|mesh| mesh.world.iter().map(|p| p.to_array()).collect())
+        .collect();
     let parts: Vec<Part> = posed
         .iter()
-        .map(|mesh| Part {
+        .zip(&worlds)
+        .map(|(mesh, world)| Part {
             id: mesh.id,
-            positions: &mesh.world,
+            positions: world,
             indices: &mesh.indices,
             uvs: mesh.uvs,
         })
         .collect();
     if let Some(point) = marked {
-        preview.paint_point_at = crate::distance_map::locate(&parts, &point).map(|(.., at)| at);
+        preview.paint_point_at =
+            assetc_mesh::distance::locate(&parts, &point).map(|(.., at)| Vec3::from_array(at));
     }
     // Distances: each channel from its point, the picked one from where its ray hits; see
     // docs/features/texture-paint.md#distance-map.
@@ -3210,15 +3217,18 @@ fn paint_surface(
             .fills
             .iter()
             .filter_map(|(channel, point)| {
-                let (part, t, at) = crate::distance_map::locate(&parts, point)?;
-                Some((*channel, part, t, at))
+                let (part, t, at) = assetc_mesh::distance::locate(&parts, point)?;
+                Some((*channel, part, t, Vec3::from_array(at)))
             })
             .collect();
         if let Some((channel, origin, dir)) = job.pick
             && let Some((distance, m, i)) = nearest(origin, dir)
         {
             let at = origin + dir * distance;
-            let [_, k1, k2] = barycentric(at, corners(&posed[m], triangle(m, i)));
+            let [_, k1, k2] = barycentric(
+                at.to_array(),
+                corners(&posed[m], triangle(m, i)).map(|c| c.to_array()),
+            );
             let k1 = k1.clamp(0.0, 1.0);
             if let Some((mesh, primitive)) = posed[m].id {
                 let point = Point {
@@ -3233,9 +3243,10 @@ fn paint_surface(
             fills.push((channel, m, i, at));
         }
         for (channel, part, t, at) in fills {
-            let field = crate::distance_map::measure(&parts, at, (part, t), job.measure);
+            let field =
+                assetc_mesh::distance::measure(&parts, at.to_array(), (part, t), job.measure);
             let size = paint.canvas.size;
-            let values = crate::distance_map::rasterize(&parts, &field, job.range * scale, size);
+            let values = assetc_mesh::distance::rasterize(&parts, &field, job.range * scale, size);
             paint.canvas.set_channel(channel, &values);
             done.filled.push((channel, field.farthest / scale));
         }
@@ -3258,7 +3269,10 @@ fn paint_surface(
     }
     // The texel hit, as it is now.
     if let Some(uvs) = hit_mesh.uvs {
-        let [k0, k1, k2] = barycentric(center, corners(hit_mesh, hit));
+        let [k0, k1, k2] = barycentric(
+            center.to_array(),
+            corners(hit_mesh, hit).map(|c| c.to_array()),
+        );
         let [a, b, c] = hit.map(|i| uvs.get(i).copied().unwrap_or_default());
         let uv = [0, 1].map(|i| a[i] * k0 + b[i] * k1 + c[i] * k2);
         preview.paint_probed = Some(paint.canvas.texel_at(uv));

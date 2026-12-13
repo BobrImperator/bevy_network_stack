@@ -11443,7 +11443,7 @@ fn channel_row(ui: &mut Ui, count: usize, channel: &mut usize) {
 
 /// The fields of a distance map; see docs/features/texture-paint.md#distance-tab.
 fn distance_fields(ui: &mut Ui, paint: &mut texture_paint::Paint, brush: &mut TextureBrush) {
-    use crate::distance_map::Measure;
+    use assetc_mesh::distance::Measure;
     ui.horizontal(|ui| {
         let mut button =
             egui::Button::image_and_text(Icon::Crosshair.image(14.0, TEXT), "Pick point");

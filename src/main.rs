@@ -17,7 +17,6 @@ mod color_picker;
 mod compiled;
 mod config;
 mod crop;
-mod distance_map;
 mod enrich;
 mod fileops;
 mod font;

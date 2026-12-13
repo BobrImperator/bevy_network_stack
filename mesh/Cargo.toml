@@ -1,0 +1,17 @@
+[package]
+name = "assetc-mesh"
+version = "0.8.0"
+edition = "2024"
+rust-version = "1.88"
+authors = ["Bartłomiej Wójtowicz"]
+description = "The mesh processing of assetc: distance maps of posed models, the shortest way over the surface (geodesic, bridging parts that do not touch) or a straight line, rasterized into texture channels over the UVs"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/qbart/assetc"
+homepage = "https://github.com/qbart/assetc"
+readme = "README.md"
+keywords = ["gamedev", "mesh", "geodesic", "distance", "texture"]
+categories = ["game-development", "graphics", "mathematics"]
+
+[dependencies]
+# Vector math inside; the API takes and gives plain arrays.
+matma = { version = "0.3.0", default-features = false }

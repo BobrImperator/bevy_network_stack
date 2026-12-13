@@ -1,7 +1,7 @@
 [workspace]
-members = [".", "sdk", "colors", "atlas", "noise", "mips", "collider", "ibl", "demo"]
+members = [".", "sdk", "colors", "atlas", "noise", "mips", "mesh", "collider", "ibl", "demo"]
 
-# The compiler (CLI and GUI), not published; sdk/ (`assetc`), colors/, atlas/, noise/, mips/, collider/ and ibl/ are.
+# The compiler (CLI and GUI), not published; sdk/ (`assetc`), colors/, atlas/, noise/, mips/, mesh/, collider/ and ibl/ are.
 [package]
 name = "assetc-core"
 version = "0.8.0"
@@ -18,6 +18,7 @@ assetc-colors = { path = "colors", version = "0.8.0" }
 assetc-atlas = { path = "atlas", version = "0.8.0" }
 assetc-noise = { path = "noise", version = "0.8.0" }
 assetc-mips = { path = "mips", version = "0.8.0" }
+assetc-mesh = { path = "mesh", version = "0.8.0" }
 assetc-collider = { path = "collider", version = "0.8.0" }
 assetc-ibl = { path = "ibl", version = "0.8.0" }
 ab_glyph = "0.2.32"

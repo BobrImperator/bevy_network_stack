@@ -6,8 +6,8 @@ use std::path::{Path, PathBuf};
 
 use bevy::math::Vec3;
 
-use crate::distance_map::{Measure, Point};
 use crate::texture::{ColorSpace, Image};
+use assetc_mesh::distance::{Measure, Point};
 
 /// The sizes a paint can have, in texels per side.
 pub const SIZES: [u32; 5] = [256, 512, 1024, 2048, 4096];
