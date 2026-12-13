@@ -166,25 +166,56 @@ from an image prepared by hand.
 
 ### Alpha coverage
 
-The base color texture of a material with `alpha_mode = "mask"` (see
-[`materials.md`](materials.md#alpha-coverage)) keeps the share of texels
-that pass the material's cutoff the same on every level, so cutouts neither
-vanish nor fill in at a distance (after Castaño's "alpha-tested
-mipmapping"). With `t = ceil(alpha_cutoff × 255)`:
+Generated levels can keep the **alpha coverage** of the texture: the share
+of texels that pass an alpha cutoff stays the same on every level, so
+cutouts (leaves, grass, fences) neither vanish nor fill in at a distance.
+It applies to:
+
+- the base color texture of a material with `alpha_mode = "mask"` (see
+  [`materials.md`](materials.md#alpha-coverage)), at the material's
+  `alpha_cutoff`, measured on the texels unless its `.amipmap` says
+  otherwise;
+- any texture whose [`.amipmap`](mipmaps.md#the-amipmap-file) sets
+  `alpha_coverage` (`"texels"` or `"bilinear"`; `"off"` turns it off, also
+  for a mask material's base color), at its `alpha_cutoff`, else the mask
+  material's, else `0.5`.
+
+With `t = ceil(cutoff × 255)`:
 
 1. Level 0's **coverage** `c` is the share of its texels with alpha ≥ `t`.
 2. The levels are generated as above, each from the previous one before it
    is scaled.
-3. Each generated level `n ≥ 1` with `N` texels keeps `k = round(c × N)`
-   texels: with `a` the `k`-th largest alpha of the level, every alpha
-   becomes `min(255, round(alpha × t / a))`, so exactly the texels with
-   alpha ≥ `a` pass.
-4. A level is left as it is when `k = 0` or `a = 0`. The whole texture is
-   left as it is when `alpha_cutoff` is 0 or level 0 has no alpha below 255.
+3. Each generated level `n ≥ 1` gets a threshold `a` such that a share `c`
+   of the level passes `a`, measured by the **method**:
+   - **`texels`** (after Castaño's "alpha-tested mipmapping"): with `N`
+     the level's texel count and `k = round(c × N)`, `a` is the `k`-th
+     largest alpha of the level's texels.
+   - **`bilinear`** (after Guerrilla Games' vegetation of *Horizon Zero
+     Dawn*, GDC 2018): the level is measured as the GPU draws it
+     magnified, bilinearly upsampled to level 0's size `W × H`. Sample
+     `(x, y)` of the upsampled level, from a `w × h` level, sits at
+     `u = (x + 0.5) · w / W − 0.5`, `v = (y + 0.5) · h / H − 0.5` in its
+     texels; its alpha is the bilinear blend of the four texels around
+     `(u, v)` (texel indices clamped to the edge), kept in 1/256 steps of an
+     8-bit value (`round(alpha × 256)`, `0` to `65280`). With
+     `k = round(c × W × H)`, `a` is the `k`-th largest of those samples,
+     divided by 256. Since bilinear blending is linear, scaling the texels
+     scales the samples alike: a level scaled to `a` → `t` draws about the
+     share `c` at the cutoff even between its texels, where the `texels`
+     method can be off for small levels.
+4. Every alpha of the level becomes `min(255, round(alpha × t / a))`, so
+   the texels (`texels`) or samples (`bilinear`) with alpha ≥ `a` pass.
+   Fully opaque texels may clip at 255.
+5. A level is left as it is when `k = 0` or `a = 0`. The whole texture is
+   left as it is when the cutoff is 0 or level 0 has no alpha below 255.
 
 Levels from [`.amipmap`](mipmaps.md) files are written as they are; only
 generated levels are scaled. The CLI line ends in `, alpha coverage`
-(`(bc7, srgb, 11 levels, alpha coverage)`) when the rule applies.
+(`(bc7, srgb, 11 levels, alpha coverage)`), or `, bilinear alpha coverage`
+for the `bilinear` method, when the rule applies.
+
+The `bilinear` method samples `W × H` per level, so it takes longer: about
+a second for a 4096 × 4096 texture.
 
 ## Modifiers
 

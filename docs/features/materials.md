@@ -155,9 +155,12 @@ or from an opacity file) gets mipmaps that keep its **alpha coverage**: the
 share of texels drawn at the material's `alpha_cutoff`. With plain box
 filtering, cutouts (leaves, grass, fences) thin out or swell at a distance as
 averaged alpha crosses the cutoff; see
-[`textures.md`](textures.md#alpha-coverage) for the rule. A base color
-texture used by two materials with different alpha settings fails, like
-conflicting color spaces.
+[`textures.md`](textures.md#alpha-coverage) for the rule. The base color's
+[`.amipmap`](mipmaps.md#the-amipmap-file) can pick the `bilinear` method
+(steadier for small levels), another cutoff, or turn it off
+(`alpha_coverage`, `alpha_cutoff`). A base color texture used by two
+materials with different alpha settings fails, like conflicting color
+spaces.
 
 ## Defaults
 

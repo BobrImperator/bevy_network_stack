@@ -5,7 +5,9 @@ has an **`.amipmap`** file next to it. That file says how many levels the
 texture gets and lets any of them come from an image prepared by hand
 instead of being generated: levels that fade to a flat color, keep alpha
 coverage, are sharpened or redrawn for small sizes, or are tinted to debug
-which level a GPU samples.
+which level a GPU samples. It also says whether generated levels keep the
+texture's [alpha coverage](#alpha-coverage), so foliage and other cutouts
+keep their density at a distance.
 
 ```
 textures/
@@ -28,6 +30,8 @@ name, 3 the chosen `tints/blue.png`, 4 and 5 generated from 3).
 
 ```toml
 levels = 6
+alpha_coverage = "bilinear"
+alpha_cutoff = 0.5
 
 [files]
 1 = "rock_half.png"
@@ -37,6 +41,13 @@ levels = 6
 - **`levels`**: how many levels the texture is written with, level 0
   included: `1` up to the [full chain](textures.md#mipmaps)'s count. Left
   out: the full chain, down to 1×1. `levels = 1` writes the base level only.
+- **`alpha_coverage`**: whether the generated levels keep the texture's
+  [alpha coverage](#alpha-coverage), and how it is measured: `"off"`,
+  `"texels"` or `"bilinear"`. Left out: `"texels"` for a mask material's
+  base color, otherwise `"off"`.
+- **`alpha_cutoff`**: the cutoff whose coverage is kept, `0` to `1`. Left
+  out: the mask material's `alpha_cutoff`, else `0.5`. Only used with
+  coverage on.
 - **`[files]`**: the image of a level, by its number (1 and up), as a path
   relative to the texture's folder.
 - An empty file is a full chain whose levels are [by name](#levels) or
@@ -78,6 +89,26 @@ A level file:
 
 Without an `.amipmap`, a file named `rock.mip1.png` is an ordinary texture.
 
+## Alpha coverage
+
+With plain averaging, the alpha of a cutout (a leaf, a grass blade) is
+blended with its transparent surroundings on every smaller level, drops
+below the shader's alpha-test cutoff, and the cutout thins out and vanishes
+at a distance. With `alpha_coverage` on, every generated level's alpha is
+scaled so the same share of the texture passes the cutoff as on level 0
+(see [`textures.md`](textures.md#alpha-coverage) for the rule):
+
+- **`texels`**: the share is counted on the level's texels.
+- **`bilinear`**: the share is counted on the level bilinearly upsampled to
+  level 0's size, as the GPU draws it magnified (the method Guerrilla Games
+  used for the vegetation of *Horizon Zero Dawn*). Steadier for the small
+  levels, where a texel covers much of the screen; slower to build.
+
+The correction is baked into the texture: the shader samples and tests
+against its fixed cutoff, with no extra work. `alpha_cutoff` should be the
+cutoff the shader tests against (a mask material's own is used unless it
+is set). Levels from files are written as they are.
+
 ## Build
 
 - The texture is written with the levels above; its line shows how many came
@@ -87,6 +118,8 @@ Without an `.amipmap`, a file named `rock.mip1.png` is an ordinary texture.
   textures/rock.png -> textures/rock.atex.bin (bc7, srgb, 9 levels, 2 custom)
   ```
 
+  and ends in `, alpha coverage` or `, bilinear alpha coverage` when the
+  levels keep [alpha coverage](#alpha-coverage).
 - The `.amipmap` is the texture's own setting and wins over
   [`no_mipmaps`](textures.md#settings) and a
   [custom material](custom-materials.md)'s `mipmaps = false`.
@@ -128,6 +161,13 @@ writes and edits the `.amipmap`:
   - **Levels**: a number from 1 to the full chain's count, `ACCENT` with a
     Reset button while the file sets `levels` (as the keys of a
     [material](materials.md#material-tab)); Reset is the full chain.
+  - **Alpha coverage**: a dropdown of Off, Texels and Bilinear
+    (`alpha_coverage`); `ACCENT` with Reset while the file sets it. Until
+    set it shows the default (Texels for a mask material's base color, else
+    Off). Hovering an entry says what it does.
+  - **Alpha cutoff**: a slider from 0 to 1, 2 decimals (`alpha_cutoff`),
+    shown while coverage is on; `ACCENT` with Reset while set, else the
+    default (the mask material's cutoff, else 0.50).
   - A hint: `Levels come from the files chosen below, else from files named
     <name>.mip<n>.<ext> next to the texture, else they are generated from
     the level above.`
@@ -141,7 +181,9 @@ writes and edits the `.amipmap`:
   problem shows the problem under its row in `CHANNEL_R` (and is previewed
   generated).
   Clicking a row shows that level in the canvas, as for a compiled texture;
-  level 0 to start with.
+  level 0 to start with. Levels are shown as the build writes them, with
+  their [alpha coverage](#alpha-coverage) (also for a mask material's base
+  color without an `.amipmap`).
 - With Custom mip chain on and a level other than 0 chosen, **Level `<n>`
   file**: a [file picker](gui.md#file-pickers) of `By name: <file>` (or `By name: none`), which removes
   the level's `[files]` entry, and every texture source of the input except
@@ -171,7 +213,9 @@ writes and edits the `.amipmap`:
 
 The Info tab's **Mip levels** row counts the levels the build writes, and
 with an `.amipmap` a **Custom mipmaps** row says how many come from files
-(`2 of 9 levels from files`).
+(`2 of 9 levels from files`). An **Alpha coverage** row says the method and
+cutoff when the levels keep [alpha coverage](#alpha-coverage)
+(`bilinear, cutoff 0.50`).
 
 ## Files
 
@@ -191,7 +235,6 @@ with an `.amipmap` a **Custom mipmaps** row says how many come from files
 - Custom levels for packed textures (ORM, a custom material's packs),
   atlases, cubemaps and a model's embedded textures.
 - Resizing a level file that is not the level's size, and other filters
-  (Kaiser) for generated levels. Alpha coverage is kept only for a mask
-  material's base color (see [`textures.md`](textures.md#alpha-coverage)),
-  not for plain textures or a model's textures.
+  (Kaiser) for generated levels. Alpha coverage for a model's textures,
+  atlases and packed textures; a project-wide default method.
 - Listing an `.amipmap` nested under its texture in the file browser.

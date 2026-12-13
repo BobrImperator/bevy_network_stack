@@ -120,6 +120,7 @@ decimal, e.g. `12.3 KiB`; plain bytes below 1 KiB, e.g. `512 B`).
 | Color      | `sRGB` or `linear`, from [`[textures]`](textures.md#settings)       |
 | Mip levels | levels the build will write (`1` if `no_mipmaps` matches; what its [`.amipmap`](mipmaps.md) says when it has one) |
 | Custom mipmaps | only with an `.amipmap`: `<n> of <levels> levels from files`    |
+| Alpha coverage | only when its mipmaps [keep alpha coverage](textures.md#alpha-coverage): the method and cutoff, e.g. `bilinear, cutoff 0.50` |
 | Output     | output-relative path, e.g. `textures/Grass.atex.bin`; `(not built)` appended when that file does not exist |
 
 If `[textures]` has an invalid pattern, Color and Mip levels show the error

@@ -1,7 +1,8 @@
 # `.amipmap` files
 
-The mip chain of one texture source: how many levels it is written with and
-which of them come from files instead of being generated. See
+The mip chain of one texture source: how many levels it is written with,
+which of them come from files instead of being generated, and whether the
+generated ones keep its alpha coverage. See
 [`docs/features/mipmaps.md`](../features/mipmaps.md). assetc reads it when
 it builds and inspects the texture, and writes it from the Inspector's
 Mipmaps tab.
@@ -24,6 +25,8 @@ or keys are errors (the texture's build then fails, with
 | Key       | Type    | Default          | Meaning |
 |-----------|---------|------------------|---------|
 | `levels`  | integer | the full chain   | number of levels written, level 0 included: `1` or more. More than the texture's full chain (`floor(log2(max(width, height))) + 1`) fails the build. |
+| `alpha_coverage` | string | `"texels"` for a mask material's base color, else `"off"` | whether generated levels keep alpha coverage, and how it is measured: `"off"`, `"texels"` or `"bilinear"`; see [`textures.md`](../features/textures.md#alpha-coverage). Any other value is an error. |
+| `alpha_cutoff` | float (an integer is taken as one) | the mask material's `alpha_cutoff`, else `0.5` | the cutoff whose coverage is kept, `0` to `1`; outside that is an error. Ignored with `alpha_coverage = "off"`. |
 | `[files]` | table   | empty            | level files, see below |
 
 ### `[files]`
@@ -44,8 +47,11 @@ a texture source extension), or is generated from the level above it.
 
 ```toml
 # rock.png.amipmap: six levels; 1 and 3 from chosen files, 2 from
-# rock.mip2.png if it exists, the rest generated.
+# rock.mip2.png if it exists, the rest generated, keeping the coverage at
+# 0.5 as bilinear filtering draws it.
 levels = 6
+alpha_coverage = "bilinear"
+alpha_cutoff = 0.5
 
 [files]
 1 = "rock_half.png"
@@ -54,7 +60,9 @@ levels = 6
 
 ## Written form
 
-assetc writes `levels` first (when set), an empty line, then `[files]` (when
-it has keys) with its keys in ascending order. Comments and layout of a
+assetc writes `levels`, `alpha_coverage` and `alpha_cutoff` first, each
+when set (`alpha_cutoff` with at least one decimal, at most 4: `0.5`,
+`1.0`), an empty line, then `[files]` (when it has keys) with its keys in
+ascending order. Comments and layout of a
 hand-written file are not kept when the Inspector saves it; when files are
 [moved](../features/file-operations.md#paths), only the path strings change.
