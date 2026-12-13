@@ -1237,7 +1237,7 @@ fn compile_texture(
     color: (Target, ColorSpace, Usage),
     (mipmaps, custom): (bool, Option<&crate::mipmap::Chain>),
     flip_green: bool,
-    (alpha, coverage): (Option<&str>, Option<f32>),
+    (alpha, coverage): (Option<&str>, Option<texture::MaskAlpha>),
     warnings: &mut Vec<String>,
 ) -> Result<(usize, usize, Option<texture::CoverageMethod>), String> {
     // An opacity file alone is white with its red as alpha; see
@@ -1288,7 +1288,8 @@ fn compile_texture(
         None => (vec![image], Vec::new()),
     };
     // See docs/features/textures.md#alpha-coverage.
-    let coverage = crate::mipmap::coverage(coverage, custom);
+    let own = own_mipmaps(&input.join(source))?;
+    let coverage = texture::coverage(coverage, own.own());
     let covered = coverage
         .filter(|c| levels.len() > 1 && texture::keep_coverage(&mut levels, &from_file, *c))
         .map(|c| c.method);
@@ -1349,6 +1350,17 @@ pub fn load_red16(source: &Path) -> Result<(texture::Gray16, bool), String> {
         }
     }
     Ok((gray, deep))
+}
+
+/// An image's own `[mipmaps]` settings, from its `.amod`; none for other sources (noise is
+/// opaque). See docs/spec/amod.md#mipmaps.
+pub fn own_mipmaps(source: &Path) -> Result<crate::amod::Mipmaps, String> {
+    if !is_image(source) {
+        return Ok(Default::default());
+    }
+    Ok(crate::amod::read(source)?
+        .map(|a| a.mipmaps)
+        .unwrap_or_default())
 }
 
 /// The file name of an input-relative path.
@@ -2147,7 +2159,7 @@ mod tests {
     }
 
     #[test]
-    fn amipmaps_choose_alpha_coverage() {
+    fn materials_and_images_choose_alpha_coverage() {
         let dir = tempfile::tempdir().unwrap();
         let (input, output) = (dir.path().join("assets"), dir.path().join("build"));
         fs::create_dir_all(&input).unwrap();
@@ -2158,30 +2170,34 @@ mod tests {
         });
         crate::imagefile::tests::png(&input.join("grass.png"), &grass);
         let detail = |input: &Path| {
-            run(input, &output, &rgba()).unwrap().built[0]
-                .detail
-                .clone()
+            let outcome = run(input, &output, &rgba()).unwrap();
+            assert!(outcome.failures.is_empty(), "{:?}", outcome.failures);
+            outcome.built[0].detail.clone()
         };
-        // A plain texture averages alpha.
+        // A plain image averages alpha, unless its `.amod` says otherwise; that is no custom
+        // chain.
         assert!(!detail(&input).contains("alpha coverage"));
-        fs::write(
-            input.join("grass.png.amipmap"),
-            "alpha_coverage = \"bilinear\"\n",
-        )
-        .unwrap();
-        assert!(detail(&input).ends_with(", bilinear alpha coverage"));
+        let own = |text: &str| fs::write(input.join("grass.png.amod"), text).unwrap();
+        own("[mipmaps]\nalpha_coverage = \"bilinear\"\n");
+        let line = detail(&input);
+        assert!(line.ends_with(", bilinear alpha coverage"), "{line}");
+        assert!(!line.contains("custom"));
         assert!(level_data(&output.join("grass.atex.bin"), 1)[3] > 94);
-        // A mask material's base color keeps it unless its `.amipmap` turns it off.
-        fs::write(input.join("grass.amat"), "alpha_mode = \"mask\"\n").unwrap();
-        fs::write(input.join("grass.png.amipmap"), "").unwrap();
+        fs::remove_file(input.join("grass.png.amod")).unwrap();
+
+        // A mask material's base color, its alpha from an opacity map: texels by default,
+        // the material's method when set, the image's own over it.
+        gray_by(&input.join("grass.a.png"), 4, 4, |x, y| {
+            if x % 2 == 0 && y % 2 == 0 { 255 } else { 40 }
+        });
         assert!(detail(&input).ends_with(", alpha coverage"));
-        fs::write(
-            input.join("grass.png.amipmap"),
-            "alpha_coverage = \"off\"\n",
-        )
-        .unwrap();
+        fs::write(input.join("grass.amat"), "alpha_coverage = \"bilinear\"\n").unwrap();
+        assert!(detail(&input).ends_with(", bilinear alpha coverage"));
+        own("[mipmaps]\nalpha_coverage = \"off\"\n");
         assert!(!detail(&input).contains("alpha coverage"));
         assert_eq!(level_data(&output.join("grass.atex.bin"), 1)[3], 94);
+        fs::write(input.join("grass.amat"), "alpha_coverage = \"box\"\n").unwrap();
+        assert!(!run(&input, &output, &rgba()).unwrap().failures.is_empty());
     }
 
     #[test]

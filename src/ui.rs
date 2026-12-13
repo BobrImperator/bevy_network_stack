@@ -4512,6 +4512,15 @@ fn right_sidebar(
                                 .map(|()| None)
                                 .map_err(|e| e.to_string()),
                         ),
+                        Some(mipmaps::Save::Alpha(own)) => Some(
+                            amod::read(&inspected.path)
+                                .and_then(|amod| {
+                                    let mut amod = amod.unwrap_or_default();
+                                    amod.mipmaps = own;
+                                    amod::write(&inspected.path, &amod).map_err(|e| e.to_string())
+                                })
+                                .map(|()| None),
+                        ),
                         Some(mipmaps::Save::Delete) => Some(
                             std::fs::remove_file(crate::mipmap::path_for(&inspected.path))
                                 .map(|()| None)

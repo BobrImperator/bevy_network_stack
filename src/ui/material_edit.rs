@@ -404,6 +404,19 @@ pub fn material_tab(ui: &mut Ui, inspected: &mut Inspected) -> Option<Source> {
                             &mut s.alpha_cutoff,
                             defaults.alpha_cutoff,
                         );
+                        use crate::texture::AlphaCoverage;
+                        choice_row(
+                            ui,
+                            ["Mipmaps", "alpha_coverage"],
+                            "How the base color's smaller mip levels keep cutouts (leaves, grass) as dense at a distance as up close. Bilinear measures the levels as the GPU draws them, steadier far away; Average lets them thin out.",
+                            &mut s.alpha_coverage,
+                            AlphaCoverage::Texels,
+                            &[
+                                (AlphaCoverage::Texels, "Keep coverage (texels)"),
+                                (AlphaCoverage::Bilinear, "Keep coverage (bilinear)"),
+                                (AlphaCoverage::Off, "Average"),
+                            ],
+                        );
                     }
                 });
                 section(ui, "Normal", |ui| {

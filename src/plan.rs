@@ -68,9 +68,10 @@ pub enum Job {
         /// The opacity file whose red is packed into alpha; the source itself means white RGB.
         /// See docs/features/materials.md#opacity.
         alpha: Option<String>,
-        /// A mask material's cutoff, kept by the mipmaps; see
+        /// A mask material's alpha cutoff and coverage method, for its base color's mipmaps
+        /// (the image's own `.amod` `[mipmaps]` wins); see
         /// docs/features/textures.md#alpha-coverage.
-        coverage: Option<f32>,
+        coverage: Option<crate::texture::MaskAlpha>,
         /// Written as one 16-bit channel; see docs/features/textures.md#16-bit-textures.
         r16: bool,
     },
@@ -305,7 +306,7 @@ struct Claim {
     mipmaps: bool,
     /// See [`Job::Texture`].
     alpha: Option<String>,
-    coverage: Option<f32>,
+    coverage: Option<crate::texture::MaskAlpha>,
 }
 
 pub fn plan(input: &Path, config: &config::Config) -> Result<Plan, Error> {
@@ -867,8 +868,12 @@ pub fn plan(input: &Path, config: &config::Config) -> Result<Plan, Error> {
             &slots.keys().copied().collect::<Vec<_>>(),
             TextureIds::default(),
         );
-        let coverage =
-            (shown.alpha_mode == material::AlphaMode::Mask).then_some(shown.alpha_cutoff);
+        let coverage = (shown.alpha_mode == material::AlphaMode::Mask).then_some((
+            shown.alpha_cutoff,
+            source
+                .alpha_coverage
+                .unwrap_or(crate::texture::AlphaCoverage::Texels),
+        ));
         if let (Some(_), Some(base)) = (&opacity, &base)
             && chains.contains_key(base)
         {

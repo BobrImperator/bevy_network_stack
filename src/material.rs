@@ -184,6 +184,9 @@ pub struct Source {
     pub height_midlevel: Option<f32>,
     pub alpha_mode: Option<AlphaMode>,
     pub alpha_cutoff: Option<f32>,
+    /// How the base color's mipmaps keep alpha coverage; see
+    /// docs/features/materials.md#alpha-coverage.
+    pub alpha_coverage: Option<crate::texture::AlphaCoverage>,
     pub double_sided: Option<bool>,
     pub textures: SourceTextures,
     /// Attached structs and their values; see docs/features/structs.md.
@@ -373,6 +376,9 @@ impl Source {
         }
         if let Some(v) = self.alpha_cutoff {
             line("alpha_cutoff", float(v));
+        }
+        if let Some(v) = self.alpha_coverage {
+            line("alpha_coverage", quoted(v.key()));
         }
         if let Some(v) = self.double_sided {
             line("double_sided", v.to_string());

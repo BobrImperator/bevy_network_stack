@@ -162,8 +162,9 @@ writes and edits the `.amipmap` and the image's alpha coverage:
 - **Alpha coverage** (images built as a texture of their own, at the top,
   whether the chain is custom or not): a dropdown of Off, Texels and
   Bilinear (the `.amod`'s `[mipmaps] alpha_coverage`); `ACCENT` with Reset
-  while set. Until set it shows the default, the mask material's method
-  (`Texels (material)`) or Off. A hint under it says what the methods do.
+  while set. Until set it shows the default, the mask material's method or
+  Off. A hint under it says what the methods do (and, for a material's base
+  color, that the material's applies until set).
   **Alpha cutoff**, while coverage is on: a slider from 0 to 1, 2 decimals
   (`alpha_cutoff`); `ACCENT` with Reset while set, else the mask material's
   cutoff or 0.50. Setting either writes `<file>.amod`; resetting both

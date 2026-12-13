@@ -259,7 +259,8 @@ stats = { hp = 40, armor = 2 }
 
 assetc writes the `[mesh]` keys that are set, in the order listed, then
 `[materials]` (`none` when set, then `[materials.replace]` sorted by name)
-when either is set, then
+when either is set, then `[mipmaps]` (`alpha_coverage`, `alpha_cutoff`,
+each when set) when either is, then
 `[properties]` (sorted by key) when there are any, then each
 locator as a `[[locators]]` table (`name`, `tags` when there are any,
 `joint` when set, `translation`,

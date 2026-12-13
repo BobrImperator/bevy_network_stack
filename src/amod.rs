@@ -12,6 +12,8 @@ use crate::noise::{self, Modifier};
 
 #[derive(Debug, Default, Clone, PartialEq)]
 pub struct Amod {
+    /// `[mipmaps]`: how an image's generated mip levels keep its alpha coverage.
+    pub mipmaps: Mipmaps,
     /// `[mesh]`: meshoptimizer settings of a glTF model.
     pub mesh: MeshPatch,
     /// `[materials]`: materials from the input in place of a glTF model's own, see
@@ -39,6 +41,64 @@ pub struct Amod {
     /// docs/features/structs.md.
     pub structs: Vec<crate::structs::Attachment>,
     pub values: crate::structs::Values,
+}
+
+/// `[mipmaps]` of an image's sidecar; see docs/spec/amod.md#mipmaps.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct Mipmaps {
+    pub alpha_coverage: Option<crate::texture::AlphaCoverage>,
+    pub alpha_cutoff: Option<f32>,
+}
+
+impl Mipmaps {
+    pub fn is_empty(&self) -> bool {
+        self.alpha_coverage.is_none() && self.alpha_cutoff.is_none()
+    }
+
+    /// As [`crate::texture::coverage`] takes it.
+    pub fn own(&self) -> (Option<crate::texture::AlphaCoverage>, Option<f32>) {
+        (self.alpha_coverage, self.alpha_cutoff)
+    }
+
+    fn parse(value: toml::Value) -> Result<Self, String> {
+        let toml::Value::Table(mut table) = value else {
+            return Err("[mipmaps] must be a table".into());
+        };
+        let mut out = Self::default();
+        if let Some(v) = table.remove("alpha_coverage") {
+            let found = v.as_str().and_then(crate::texture::AlphaCoverage::from_key);
+            let message = "[mipmaps] alpha_coverage must be \"off\", \"texels\" or \"bilinear\"";
+            out.alpha_coverage = Some(found.ok_or(message)?);
+        }
+        if let Some(v) = table.remove("alpha_cutoff") {
+            let c = match v {
+                toml::Value::Float(f) => f,
+                toml::Value::Integer(i) => i as f64,
+                _ => return Err("[mipmaps] alpha_cutoff must be a number".into()),
+            };
+            if !(0.0..=1.0).contains(&c) {
+                return Err(format!("[mipmaps] alpha_cutoff {c} is not between 0 and 1"));
+            }
+            out.alpha_cutoff = Some(c as f32);
+        }
+        if let Some(key) = table.keys().next() {
+            return Err(format!("[mipmaps] has an unknown key {key}"));
+        }
+        Ok(out)
+    }
+
+    fn to_toml(&self, out: &mut String) {
+        if self.is_empty() {
+            return;
+        }
+        *out += "\n[mipmaps]\n";
+        if let Some(c) = self.alpha_coverage {
+            *out += &format!("alpha_coverage = \"{}\"\n", c.key());
+        }
+        if let Some(c) = self.alpha_cutoff {
+            *out += &format!("alpha_cutoff = {}\n", crate::material::float(c));
+        }
+    }
 }
 
 /// A named transform on a model, in its joint's space or the model's.
@@ -185,7 +245,8 @@ fn toml_key(name: &str) -> String {
 
 impl Amod {
     pub fn is_empty(&self) -> bool {
-        self.mesh.is_empty()
+        self.mipmaps.is_empty()
+            && self.mesh.is_empty()
             && self.materials.is_empty()
             && self.properties.is_empty()
             && self.locators.is_empty()
@@ -204,6 +265,11 @@ impl Amod {
         let mut table: toml::Table = text
             .parse()
             .map_err(|e: toml::de::Error| e.message().to_owned())?;
+        let mipmaps = table
+            .remove("mipmaps")
+            .map(Mipmaps::parse)
+            .transpose()?
+            .unwrap_or_default();
         let modifiers = match table.remove("modifiers") {
             None => Vec::new(),
             Some(value) => noise::parse_modifiers(value)?,
@@ -289,6 +355,7 @@ impl Amod {
             }
         }
         Ok(Self {
+            mipmaps,
             mesh,
             materials,
             properties,
@@ -313,6 +380,7 @@ impl Amod {
             out += &self.mesh.to_toml();
         }
         self.materials.to_toml(&mut out);
+        self.mipmaps.to_toml(&mut out);
         enrich::write_properties("properties", &self.properties, &mut out);
         for locator in &self.locators {
             let floats = |values: &[f32]| {
@@ -417,6 +485,36 @@ pub fn write(file: &Path, amod: &Amod) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn mipmaps_round_trip() {
+        let text = "[mipmaps]\nalpha_coverage = \"bilinear\"\nalpha_cutoff = 0.4\n";
+        let amod = Amod::parse(text).unwrap();
+        assert_eq!(
+            amod.mipmaps.alpha_coverage,
+            Some(crate::texture::AlphaCoverage::Bilinear)
+        );
+        assert_eq!(amod.mipmaps.alpha_cutoff, Some(0.4));
+        assert!(!amod.is_empty());
+        assert_eq!(amod.to_toml(), text);
+        for (bad, problem) in [
+            (
+                "[mipmaps]\nalpha_coverage = \"box\"",
+                "[mipmaps] alpha_coverage must be \"off\", \"texels\" or \"bilinear\"",
+            ),
+            (
+                "[mipmaps]\nalpha_cutoff = 2",
+                "[mipmaps] alpha_cutoff 2 is not between 0 and 1",
+            ),
+            (
+                "[mipmaps]\nlevels = 2",
+                "[mipmaps] has an unknown key levels",
+            ),
+        ] {
+            assert_eq!(Amod::parse(bad).unwrap_err(), problem);
+        }
+        assert!(Amod::parse("[mipmaps]\n").unwrap().is_empty());
+    }
 
     #[test]
     fn assigned_materials_round_trip() {

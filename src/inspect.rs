@@ -46,6 +46,9 @@ pub struct Inspection {
     /// The chain the build writes for a texture source; see
     /// docs/features/mipmaps.md#mipmaps-tab.
     pub mip_chain: Option<MipChain>,
+    /// For a texture source only packed into another texture (an opacity file, an ORM
+    /// input): that texture's output path.
+    pub packed_into: Option<String>,
     /// A compiled mesh's triangles by meshlet, for the canvas.
     pub compiled_mesh: Option<crate::amesh::Preview>,
     /// The compiled mesh file itself, for the Chunks view.
@@ -87,9 +90,10 @@ pub struct MipChain {
     pub full: usize,
     /// Why its `.amipmap` cannot be used, if it has one that cannot.
     pub problem: Option<String>,
-    /// The cutoff of the mask material it is the base color of, whose coverage it keeps unless
-    /// its `.amipmap` says otherwise; see docs/features/textures.md#alpha-coverage.
-    pub material_cutoff: Option<f32>,
+    /// The cutoff and method of the mask material it is the base color of, whose coverage it
+    /// keeps unless its own `[mipmaps]` says otherwise; see
+    /// docs/features/textures.md#alpha-coverage.
+    pub material: Option<texture::MaskAlpha>,
 }
 
 #[derive(Debug)]
@@ -503,11 +507,12 @@ fn source_texture(
                         Err(e) => out.rows.push(("Format", e)),
                     }
                 } else if crate::mipmap::applies_to(file) {
+                    let own = crate::build::own_mipmaps(file).unwrap_or_default();
                     image = source_mips(
                         &input,
                         image,
                         (*color, *mipmaps),
-                        (custom.as_ref(), *coverage),
+                        (custom.as_ref(), *coverage, own),
                         out,
                     );
                 }
@@ -530,7 +535,10 @@ fn source_texture(
                 // See docs/features/textures.md#alpha-coverage.
                 if levels > 1
                     && !*r16
-                    && let Some(c) = crate::mipmap::coverage(*coverage, custom.as_ref())
+                    && let Some(c) = texture::coverage(
+                        *coverage,
+                        crate::build::own_mipmaps(file).unwrap_or_default().own(),
+                    )
                 {
                     let method = match c.method {
                         texture::CoverageMethod::Texels => "texels",
@@ -550,13 +558,20 @@ fn source_texture(
             } else if let Some(base) = alpha_of {
                 out.rows
                     .push(("Color", color_name(ColorSpace::Linear).into()));
+                out.packed_into = Some(base.output.clone());
                 output = Some((base.output.clone(), " (alpha)"));
             } else if let Some((orm, channel)) = orm_use {
                 out.rows
                     .push(("Color", color_name(ColorSpace::Linear).into()));
+                out.packed_into = Some(orm.output.clone());
                 if crate::mipmap::applies_to(file) {
-                    image =
-                        source_mips(&input, image, (ColorSpace::Linear, true), (None, None), out);
+                    image = source_mips(
+                        &input,
+                        image,
+                        (ColorSpace::Linear, true),
+                        (None, None, Default::default()),
+                        out,
+                    );
                 }
                 let levels = texture::level_count(width, height);
                 out.rows.push(("Mip levels", levels.to_string()));
@@ -585,13 +600,17 @@ fn source_texture(
 
 /// The levels the build writes for the texture source `base`, for the Mipmaps tab: fills
 /// `out.mips` and `out.mip_chain` and returns level 0. A level whose file cannot be used is
-/// shown generated, with its problem. `material_cutoff` is a mask material's, whose alpha
-/// coverage the levels keep (as their `.amipmap` says). See docs/features/mipmaps.md#mipmaps-tab.
+/// shown generated, with its problem. `material` is a mask material's alpha, `own` the image's
+/// `[mipmaps]`: the alpha coverage the levels keep. See docs/features/mipmaps.md#mipmaps-tab.
 fn source_mips(
     input: &Path,
     base: Image,
     (color, mipmaps): (ColorSpace, bool),
-    (custom, material_cutoff): (Option<&crate::mipmap::Chain>, Option<f32>),
+    (custom, material, own): (
+        Option<&crate::mipmap::Chain>,
+        Option<texture::MaskAlpha>,
+        crate::amod::Mipmaps,
+    ),
     out: &mut Inspection,
 ) -> Image {
     use crate::mipmap::Level;
@@ -618,7 +637,7 @@ fn source_mips(
         levels: Vec::new(),
         full,
         problem,
-        material_cutoff,
+        material,
     };
     let mut images = Vec::new();
     let from_file: Vec<bool> = levels
@@ -636,7 +655,7 @@ fn source_mips(
     }
     out.mip_chain = Some(chain);
     // As the build writes them; see docs/features/textures.md#alpha-coverage.
-    if let Some(c) = crate::mipmap::coverage(material_cutoff, custom) {
+    if let Some(c) = texture::coverage(material, own.own()) {
         texture::keep_coverage(&mut images, &from_file, c);
     }
     let base = images.remove(0);

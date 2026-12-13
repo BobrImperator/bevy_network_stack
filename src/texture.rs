@@ -14,6 +14,58 @@ pub use assetc_mips::{
     mip_chain16,
 };
 
+/// How a texture's generated mip levels keep its alpha coverage: a material's or an image's
+/// `alpha_coverage`; see docs/features/textures.md#alpha-coverage.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum AlphaCoverage {
+    Off,
+    Texels,
+    Bilinear,
+}
+
+impl AlphaCoverage {
+    pub const ALL: [Self; 3] = [Self::Off, Self::Texels, Self::Bilinear];
+
+    /// As files write it.
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Off => "off",
+            Self::Texels => "texels",
+            Self::Bilinear => "bilinear",
+        }
+    }
+
+    pub fn from_key(key: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|c| c.key() == key)
+    }
+
+    pub fn method(self) -> Option<CoverageMethod> {
+        match self {
+            Self::Off => None,
+            Self::Texels => Some(CoverageMethod::Texels),
+            Self::Bilinear => Some(CoverageMethod::Bilinear),
+        }
+    }
+}
+
+/// A mask material's alpha settings for its base color texture: cutoff and method.
+pub type MaskAlpha = (f32, AlphaCoverage);
+
+/// Whether and how a texture's generated levels keep alpha coverage: its own `[mipmaps]`
+/// settings (`own`: method and cutoff, each optional) over its mask material's, else off. See
+/// docs/features/textures.md#alpha-coverage.
+pub fn coverage(
+    material: Option<MaskAlpha>,
+    (own, own_cutoff): (Option<AlphaCoverage>, Option<f32>),
+) -> Option<Coverage> {
+    let mode = own.or(material.map(|m| m.1)).unwrap_or(AlphaCoverage::Off);
+    Some(Coverage {
+        method: mode.method()?,
+        cutoff: own_cutoff.or(material.map(|m| m.0)).unwrap_or(0.5),
+    })
+}
+
 /// `[textures]` with its patterns compiled.
 pub struct Settings {
     linear: GlobSet,
@@ -76,6 +128,38 @@ mod tests {
             ..Default::default()
         })
         .unwrap()
+    }
+
+    #[test]
+    fn coverage_comes_from_the_texture_else_the_material() {
+        use AlphaCoverage::*;
+        let at = |cutoff, method| Some(Coverage { cutoff, method });
+        assert_eq!(coverage(None, (None, None)), None);
+        assert_eq!(
+            coverage(Some((0.3, Texels)), (None, None)),
+            at(0.3, CoverageMethod::Texels)
+        );
+        assert_eq!(
+            coverage(Some((0.3, Bilinear)), (None, None)),
+            at(0.3, CoverageMethod::Bilinear)
+        );
+        assert_eq!(coverage(Some((0.3, Off)), (None, None)), None);
+        assert_eq!(coverage(None, (None, Some(0.2))), None);
+        assert_eq!(
+            coverage(None, (Some(Bilinear), None)),
+            at(0.5, CoverageMethod::Bilinear)
+        );
+        assert_eq!(
+            coverage(Some((0.3, Texels)), (Some(Bilinear), None)),
+            at(0.3, CoverageMethod::Bilinear)
+        );
+        assert_eq!(
+            coverage(Some((0.3, Bilinear)), (None, Some(0.7))),
+            at(0.7, CoverageMethod::Bilinear)
+        );
+        assert_eq!(coverage(Some((0.3, Texels)), (Some(Off), Some(0.7))), None);
+        assert_eq!(AlphaCoverage::from_key("bilinear"), Some(Bilinear));
+        assert_eq!(AlphaCoverage::from_key("box"), None);
     }
 
     #[test]
