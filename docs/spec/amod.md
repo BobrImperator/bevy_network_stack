@@ -13,6 +13,22 @@ optional; an empty file means "no settings". Unknown tables or keys are
 errors (the file it belongs to then fails to build, with
 `<file>.amod: <problem>`).
 
+## `[mipmaps]`
+
+For images (`.png`, `.jpg`, `.jpeg`, `.tga`) built as textures; see
+[`docs/features/mipmaps.md`](../features/mipmaps.md#alpha-coverage). How
+the generated mip levels keep the image's alpha coverage:
+
+| Key              | Type   | Default | Meaning |
+|------------------|--------|---------|---------|
+| `alpha_coverage` | string | a mask material's `alpha_coverage`, else `"off"` | `"off"`, `"texels"` or `"bilinear"`, see [`textures.md`](../features/textures.md#alpha-coverage); any other value is an error |
+| `alpha_cutoff`   | float (an integer is taken as one) | a mask material's `alpha_cutoff`, else `0.5` | `0` to `1`; outside that is an error. Ignored with coverage off. |
+
+It does not make the mip chain [custom](../features/mipmaps.md): the levels
+are still generated. Written after `[mesh]` and `[materials]`, keys in this
+order, `alpha_cutoff` as a float with a decimal point; an empty table is not
+written.
+
 ## `[mesh]`
 
 For glTF models (`*.gltf`, `*.glb`); see

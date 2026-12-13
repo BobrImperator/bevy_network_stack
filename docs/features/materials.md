@@ -155,12 +155,14 @@ or from an opacity file) gets mipmaps that keep its **alpha coverage**: the
 share of texels drawn at the material's `alpha_cutoff`. With plain box
 filtering, cutouts (leaves, grass, fences) thin out or swell at a distance as
 averaged alpha crosses the cutoff; see
-[`textures.md`](textures.md#alpha-coverage) for the rule. The base color's
-[`.amipmap`](mipmaps.md#the-amipmap-file) can pick the `bilinear` method
-(steadier for small levels), another cutoff, or turn it off
-(`alpha_coverage`, `alpha_cutoff`). A base color texture used by two
-materials with different alpha settings fails, like conflicting color
-spaces.
+[`textures.md`](textures.md#alpha-coverage) for the rule.
+`alpha_coverage` picks how coverage is measured: `"texels"` (the default),
+`"bilinear"` (as the GPU draws the levels magnified, steadier for small
+levels; the method of *Horizon Zero Dawn*'s vegetation) or `"off"` (alpha
+averaged). The mipmaps are still generated; nothing is made by hand. A
+texture's own [`[mipmaps]` settings](mipmaps.md#alpha-coverage) win over
+the material's. A base color texture used by two materials with different
+alpha settings fails, like conflicting color spaces.
 
 ## Defaults
 
@@ -179,6 +181,7 @@ spaces.
 | `height_midlevel`    | `0.5`                                       |
 | `alpha_mode`         | `"mask"` with an opacity map, otherwise `"opaque"` |
 | `alpha_cutoff`       | `0.5`                                       |
+| `alpha_coverage`     | `"texels"`                                  |
 | `double_sided`       | `false`                                     |
 
 Height is stored as height: white is high. A height map built in 8 bits
@@ -209,7 +212,7 @@ The material fails, and with it the build (no manifest is written), when:
 - ORM inputs differ in size, or the opacity file and the base color file do;
 - a texture is used in conflicting color spaces, with conflicting
   `normal_y`, or as a base color with different opacity files or alpha
-  settings (`alpha_mode` `mask` or not, `alpha_cutoff`);
+  settings (`alpha_mode` `mask` or not, `alpha_cutoff`, `alpha_coverage`);
 - an opacity file or its base color has an `.amipmap` (see
   [Opacity](#opacity));
 - a slot texture fails to decode;
@@ -301,6 +304,7 @@ Each row:
 | Surface    | Double-sided | `double_sided`      | checkbox | Draw the back of faces too, e.g. leaves, cloth, glass panes. |
 | Alpha      | Mode        | `alpha_mode`         | Opaque / Mask / Blend | Opaque ignores alpha. Mask drops pixels below the cutoff. Blend mixes pixels with what is behind them. |
 | Alpha      | Cutoff      | `alpha_cutoff`       | slider 0–1, 2 decimals; only with Mask | Pixels with alpha below this are not drawn. |
+| Alpha      | Mipmaps     | `alpha_coverage`     | Keep coverage (texels) / Keep coverage (bilinear) / Average; only with Mask | How the base color's smaller mip levels keep cutouts (leaves, grass) as dense at a distance as up close. Bilinear measures the levels as the GPU draws them, steadier far away; Average lets them thin out. |
 | Normal     | Scale       | `normal_scale`       | number, step 0.01 | Strength of the normal map's bumps; 0 flattens them, negative turns them inside out. |
 | Normal     | Y direction | `normal_y`           | OpenGL (+Y up) / DirectX (+Y down) | Which way the normal map's green channel points. Maps from DirectX tools (Unreal, Substance's DirectX preset) need DirectX. |
 | Occlusion  | Strength    | `occlusion_strength` | slider 0–1, 2 decimals | How much the occlusion map darkens ambient light; 0 turns it off. |

@@ -171,16 +171,18 @@ from an image prepared by hand.
 Generated levels can keep the **alpha coverage** of the texture: the share
 of texels that pass an alpha cutoff stays the same on every level, so
 cutouts (leaves, grass, fences) neither vanish nor fill in at a distance.
-It applies to:
+The levels are still generated; this only changes their alpha. It applies
+to:
 
 - the base color texture of a material with `alpha_mode = "mask"` (see
   [`materials.md`](materials.md#alpha-coverage)), at the material's
-  `alpha_cutoff`, measured on the texels unless its `.amipmap` says
-  otherwise;
-- any texture whose [`.amipmap`](mipmaps.md#the-amipmap-file) sets
+  `alpha_cutoff`, with its `alpha_coverage` method (`texels` by default);
+- any image whose [`.amod`](../spec/amod.md#mipmaps) has a `[mipmaps]`
   `alpha_coverage` (`"texels"` or `"bilinear"`; `"off"` turns it off, also
   for a mask material's base color), at its `alpha_cutoff`, else the mask
-  material's, else `0.5`.
+  material's, else `0.5`. The image's own setting wins over the material's;
+  for a base color with an opacity file it is the base color file's (or,
+  without one, the opacity file's).
 
 With `t = ceil(cutoff × 255)`:
 
@@ -212,7 +214,7 @@ With `t = ceil(cutoff × 255)`:
    left as it is when the cutoff is 0 or level 0 has no alpha below 255.
 
 Levels from [`.amipmap`](mipmaps.md) files are written as they are; only
-generated levels are scaled. The CLI line ends in `, alpha coverage`
+generated levels are scaled. Noise is opaque and has no alpha coverage. The CLI line ends in `, alpha coverage`
 (`(bc7, srgb, 11 levels, alpha coverage)`), or `, bilinear alpha coverage`
 for the `bilinear` method, when the rule applies.
 

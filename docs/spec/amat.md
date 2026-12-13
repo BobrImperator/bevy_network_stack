@@ -37,6 +37,7 @@ defaults. Unknown keys are rejected; `[[structs]]` and `[values]` hold
 | `height_midlevel`    | float              | `0..=1`                         | `0.5`                      |
 | `alpha_mode`         | string             | `"opaque"`, `"mask"`, `"blend"` | `"mask"` with an opacity map, else `"opaque"` |
 | `alpha_cutoff`       | float              | `0..=1`, used by `"mask"`       | `0.5`                      |
+| `alpha_coverage`     | string             | `"texels"`, `"bilinear"`, `"off"`, used by `"mask"` | `"texels"` |
 | `double_sided`       | bool               |                                 | `false`                    |
 | `[textures]`         | table              | see below                       | empty                      |
 
