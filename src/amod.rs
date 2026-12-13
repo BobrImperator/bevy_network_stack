@@ -87,7 +87,7 @@ impl Mipmaps {
         Ok(out)
     }
 
-    fn to_toml(&self, out: &mut String) {
+    fn write_to(self, out: &mut String) {
         if self.is_empty() {
             return;
         }
@@ -209,7 +209,7 @@ impl Materials {
     }
 
     /// The written form, see docs/spec/amod.md#written-form.
-    fn to_toml(&self, out: &mut String) {
+    fn write_to(self, out: &mut String) {
         if self.is_empty() {
             return;
         }
@@ -380,7 +380,7 @@ impl Amod {
             out += &self.mesh.to_toml();
         }
         self.materials.to_toml(&mut out);
-        self.mipmaps.to_toml(&mut out);
+        self.mipmaps.write_to(&mut out);
         enrich::write_properties("properties", &self.properties, &mut out);
         for locator in &self.locators {
             let floats = |values: &[f32]| {

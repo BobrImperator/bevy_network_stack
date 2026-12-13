@@ -566,7 +566,6 @@ mod tests {
         let chain = Chain {
             levels: None,
             files: BTreeMap::from([(1, file("one.png", true)), (3, file("three.png", false))]),
-            ..Default::default()
         };
         let load = |path: &str| match path {
             "one.png" => Ok(flat(4, 2, 200)),
