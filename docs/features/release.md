@@ -24,8 +24,13 @@ crates are only published by hand, with `make publish` (see
 
   ```
   $ git tag v0.2.0
-  $ git push origin v0.2.0
+  $ git push origin main v0.2.0
+  $ git push github main v0.2.0
   ```
+
+  Both remotes get `main` and the tag: `origin` is the main repository,
+  `github` is where the workflow runs, so a tag missing there builds
+  nothing.
 
 - Other pushes and tags not starting with `v` run nothing.
 

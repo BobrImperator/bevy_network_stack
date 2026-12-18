@@ -6,3 +6,4 @@
 4. Maintain detailed file format specification in docs/spec/[FORMAT].md for all files that assetc produces.
 5. Features of assetc should have spec first in docs/features/ as markdown.
 6. Before a release, set the new version in every place it is written (listed in docs/features/release.md#version), check that none still has the old one, commit and push, and only then tag that commit `v<version>`.
+7. After a crate release (`make publish`), tag the release commit `v<version>` and push `main` and the tag to both remotes, `origin` and `github`.
