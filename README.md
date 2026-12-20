@@ -163,7 +163,9 @@ has used it. Every mail names the upstream URL and base commit.
   than its cell fails with `Error::FrameLargerThanCell`.
 - `0004`: `slice(settings, image)`, the inverse of a grid `pack`: cuts a grid sheet into
   frames named by cell index, skipping empty cells and trimming with `trim`, plus
-  `Atlas::frame_image`; with tests.
+  `Atlas::frame_image`; with tests. It inverts `pack` when given the packed column count
+  (`Atlas::columns`) as `settings.columns`; with `columns` `0` it infers them from the sheet
+  width, which is exact only while that width is not block-rounded past the packed columns.
 - `0005`: `assetc-noise` and `assetc-colors` compute `sin`, `cos`, `sqrt`, `pow` and `hypot` with the
   `libm` crate instead of `std`, whose platform math differs in the last bit between targets,
   so one seed gives the same texels everywhere.

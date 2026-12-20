@@ -76,14 +76,20 @@ index f8e98d1..08bd73a 100644
      /// `grid 4 × 3` or `pack`.
      pub fn summary(&self) -> String {
          match self.packing {
-@@ -458,6 +468,69 @@ pub fn pack(settings: &Settings, images: Vec<(String, Image)>) -> Result<Atlas,
+@@ -458,6 +468,75 @@ pub fn pack(settings: &Settings, images: Vec<(String, Image)>) -> Result<Atlas,
      })
  }
  
 +/// Cuts `image`, a sheet laid out as a grid, into frames: the inverse of [`pack`] with
-+/// [`Packing::Grid`] and the same `settings`. Cell `(column, row)` starts at
++/// [`Packing::Grid`] and the same `settings`, given the packed column count (`Atlas::columns`)
++/// as `settings.columns`. Cell `(column, row)` starts at
 +/// `padding + column × (cell_width + padding)` across and likewise down. `cell_width` and
-+/// `cell_height` must be set; `columns` `0` is as many as fit, and rows are as many as fit.
++/// `cell_height` must be set; rows are as many as fit.
++///
++/// `columns` `0` infers as many as fit across the sheet, which suits a sheet that has no
++/// metadata. For a packed sheet it is exact only while the width was not rounded up to whole
++/// 4 × 4 blocks past the packed columns: `pack` picks columns from the image count, so three
++/// 1 px cells pack into 2 columns on a 4 px sheet, and `0` would infer 4 and misname frames.
 +///
 +/// Fully transparent cells are skipped. With `trim` a frame is cropped to its pixels with
 +/// alpha above 0. Each frame is named by its cell's index in row-major order (`"0"`,
@@ -146,7 +152,7 @@ index f8e98d1..08bd73a 100644
  /// The atlas size, rounded to powers of two when asked and to whole 4 × 4 blocks always (BC and
  /// ASTC textures must be), within the max size.
  fn rounded(settings: &Settings, width: u32, height: u32) -> Result<(u32, u32), Error> {
-@@ -619,6 +692,75 @@ mod tests {
+@@ -619,6 +698,104 @@ mod tests {
          );
      }
  
@@ -174,6 +180,35 @@ index f8e98d1..08bd73a 100644
 +        assert_eq!(sliced.frame_image(2), Some(square(8, [0, 0, 255, 255])));
 +        assert_eq!((sliced.columns, sliced.cell), (2, (8, 8)));
 +        assert_eq!(sliced.summary(), "grid 2 × 2");
++    }
++
++    #[test]
++    fn slicing_a_block_rounded_sheet_needs_the_packed_columns() {
++        // Three 1 px cells pack into 2 columns, and the 2 × 2 sheet rounds up to 4 × 4.
++        let settings = Settings {
++            cell_width: 1,
++            cell_height: 1,
++            padding: 0,
++            ..Settings::default()
++        };
++        let colors = [[255, 0, 0, 255], [0, 255, 0, 255], [0, 0, 255, 255]];
++        let images = colors
++            .iter()
++            .enumerate()
++            .map(|(i, c)| (i.to_string(), Image::filled(1, 1, *c)))
++            .collect();
++        let packed = pack(&settings, images).unwrap();
++        assert_eq!((packed.columns, packed.image.dimensions()), (2, (4, 4)));
++        let settings = Settings {
++            columns: packed.columns,
++            ..settings
++        };
++        let sliced = slice(&settings, packed.image).unwrap();
++        let names: Vec<&str> = sliced.frames.iter().map(|f| f.name.as_str()).collect();
++        assert_eq!(names, ["0", "1", "2"]);
++        for (i, c) in colors.iter().enumerate() {
++            assert_eq!(sliced.frame_image(i), Some(Image::filled(1, 1, *c)));
++        }
 +    }
 +
 +    #[test]
