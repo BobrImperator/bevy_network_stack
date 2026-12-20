@@ -14,12 +14,13 @@ weighting color by alpha. A test pins the black and white average.
 Upstream: https://github.com/qbart/assetc at 60fed8f (0.9.0), under
 MIT OR Apache-2.0.
 ---
- atlas/src/lib.rs             | 26 ++++++++++++++++++++++++--
+ atlas/src/lib.rs             |  5 +++--
+ atlas/src/tests.rs           | 21 +++++++++++++++++++++
  docs/features/atlas-crate.md |  3 ++-
- 2 files changed, 26 insertions(+), 3 deletions(-)
+ 3 files changed, 26 insertions(+), 3 deletions(-)
 
 diff --git a/atlas/src/lib.rs b/atlas/src/lib.rs
-index 7eced2b..854a293 100644
+index e6c16bb0..5f18d201 100644
 --- a/atlas/src/lib.rs
 +++ b/atlas/src/lib.rs
 @@ -263,11 +263,12 @@ pub fn blit(atlas: &mut Image, image: &Image, x: u32, y: u32, extrude: u32) {
@@ -37,36 +38,40 @@ index 7eced2b..854a293 100644
          premultiply: true,
          ..Default::default()
      };
-@@ -496,6 +497,27 @@ mod tests {
-         assert_eq!(atlas.image.pixel(5, 5), [9; 4]);
-     }
+diff --git a/atlas/src/tests.rs b/atlas/src/tests.rs
+index 45aef3b3..9c53ac48 100644
+--- a/atlas/src/tests.rs
++++ b/atlas/src/tests.rs
+@@ -47,6 +47,27 @@ fn large_frames_shrink_into_their_cells() {
+     assert_eq!(atlas.image.pixel(5, 5), [9; 4]);
+ }
  
-+    #[test]
-+    fn shrinking_blends_in_linear_light() {
-+        // Black and white columns averaged into one pixel: linear light gives sRGB 188,
-+        // the gamma-space average would be 128.
-+        let mut stripes = Image::new(2, 2);
-+        for y in 0..2 {
-+            stripes.set_pixel(0, y, [0, 0, 0, 255]);
-+            stripes.set_pixel(1, y, [255, 255, 255, 255]);
-+        }
-+        let settings = Settings {
-+            cell_width: 1,
-+            cell_height: 1,
-+            padding: 0,
-+            ..Settings::default()
-+        };
-+        let atlas = pack(&settings, vec![("s".into(), stripes)]).unwrap();
-+        let [r, g, b, a] = atlas.image.pixel(0, 0);
-+        assert_eq!(a, 255);
-+        assert!((180..=196).contains(&r) && r == g && g == b, "{r} {g} {b}");
++#[test]
++fn shrinking_blends_in_linear_light() {
++    // Black and white columns averaged into one pixel: linear light gives sRGB 188,
++    // the gamma-space average would be 128.
++    let mut stripes = Image::new(2, 2);
++    for y in 0..2 {
++        stripes.set_pixel(0, y, [0, 0, 0, 255]);
++        stripes.set_pixel(1, y, [255, 255, 255, 255]);
 +    }
++    let settings = Settings {
++        cell_width: 1,
++        cell_height: 1,
++        padding: 0,
++        ..Settings::default()
++    };
++    let atlas = pack(&settings, vec![("s".into(), stripes)]).unwrap();
++    let [r, g, b, a] = atlas.image.pixel(0, 0);
++    assert_eq!(a, 255);
++    assert!((180..=196).contains(&r) && r == g && g == b, "{r} {g} {b}");
++}
 +
-     #[test]
-     fn packing_trims_extrudes_and_fits() {
-         let settings = Settings {
+ #[test]
+ fn packing_trims_extrudes_and_fits() {
+     let settings = Settings {
 diff --git a/docs/features/atlas-crate.md b/docs/features/atlas-crate.md
-index c4c07ff..3e005ba 100644
+index c4c07ff2..3e005ba9 100644
 --- a/docs/features/atlas-crate.md
 +++ b/docs/features/atlas-crate.md
 @@ -14,7 +14,8 @@ padding and extrusion, the same frame rectangles to the pixel.
