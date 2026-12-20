@@ -2,3 +2,5 @@
 0002-fix-atlas-shrink-grid-frames-in-linear-light.patch
 0003-feat-atlas-put-imgio-behind-a-default-resize-feature.patch
 0004-feat-atlas-slice-grid-sheets-back-into-frames.patch
+0005-fix-noise-compute-sin-cos-sqrt-and-pow-with-libm.patch
+0006-test-noise-pin-the-generated-RGBA-of-every-generator.patch

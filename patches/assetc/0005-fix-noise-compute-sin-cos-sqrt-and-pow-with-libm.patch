@@ -1,0 +1,169 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Bartlomiej Dudzik <15948633+BobrImperator@users.noreply.github.com>
+Date: Sun, 20 Dec 2026 12:00:00 +0100
+Subject: [PATCH] fix(noise): compute sin, cos, sqrt and pow with libm
+
+`f64::sin`, `cos`, `sqrt` and `pow` (and `f32::powf`) may be lowered to
+the platform's math library, whose last bit differs between targets, so
+one seed could give different texels on different machines. Generated
+textures must reproduce, so each such call that Noise::generate reaches
+now uses the `libm` crate, which computes the same bits everywhere.
+
+Replaced: sin and cos in the Perlin gradients and the Simplex torus
+mapping, sqrt in the Simplex skew factors, pow in the Musgrave weight
+and the Levels gamma, powf in the sRGB transfer functions. The ridged
+signal's `powi(2)` becomes a multiplication. `libm` is already in the
+workspace lock.
+
+Upstream: https://github.com/qbart/assetc at 60fed8f (0.9.0), under
+MIT OR Apache-2.0.
+---
+ Cargo.lock             |  4 ++++
+ colors/Cargo.toml      |  2 ++
+ colors/src/modifier.rs |  4 +---
+ colors/src/space.rs    |  4 ++--
+ noise/Cargo.toml       |  2 ++
+ noise/src/lib.rs       | 23 +++++++++++++++++------
+ 6 files changed, 28 insertions(+), 11 deletions(-)
+
+diff --git a/Cargo.lock b/Cargo.lock
+index 3ea603c..b39cf35 100644
+--- a/Cargo.lock
++++ b/Cargo.lock
+@@ -340,6 +340,9 @@ dependencies = [
+ [[package]]
+ name = "assetc-colors"
+ version = "0.9.0"
++dependencies = [
++ "libm",
++]
+ 
+ [[package]]
+ name = "assetc-core"
+@@ -407,6 +410,7 @@ name = "assetc-noise"
+ version = "0.9.0"
+ dependencies = [
+  "assetc-colors",
++ "libm",
+ ]
+ 
+ [[package]]
+diff --git a/colors/Cargo.toml b/colors/Cargo.toml
+index 058bec9..d803700 100644
+--- a/colors/Cargo.toml
++++ b/colors/Cargo.toml
+@@ -13,3 +13,5 @@ keywords = ["gamedev", "color", "gradient", "srgb", "lut"]
+ categories = ["game-development", "graphics", "multimedia::images"]
+ 
+ [dependencies]
++# Portable pow: std's differs between platforms.
++libm = "0.2"
+diff --git a/colors/src/modifier.rs b/colors/src/modifier.rs
+index 401896e..fbe5485 100644
+--- a/colors/src/modifier.rs
++++ b/colors/src/modifier.rs
+@@ -283,9 +283,7 @@ fn apply_modifier(m: &Modifier, pixels: &mut [[f64; 3]], width: usize, height: u
+                 if white <= black {
+                     if c >= black { 1.0 } else { 0.0 }
+                 } else {
+-                    ((c - black) / (white - black))
+-                        .clamp(0.0, 1.0)
+-                        .powf(1.0 / gamma)
++                    libm::pow(((c - black) / (white - black)).clamp(0.0, 1.0), 1.0 / gamma)
+                 }
+             });
+         }
+diff --git a/colors/src/space.rs b/colors/src/space.rs
+index 230866f..99f96d4 100644
+--- a/colors/src/space.rs
++++ b/colors/src/space.rs
+@@ -26,7 +26,7 @@ pub fn srgb_to_linear(v: f32) -> f32 {
+     if v <= 0.04045 {
+         v / 12.92
+     } else {
+-        ((v + 0.055) / 1.055).powf(2.4)
++        libm::powf((v + 0.055) / 1.055, 2.4)
+     }
+ }
+ 
+@@ -35,7 +35,7 @@ pub fn linear_to_srgb(v: f32) -> f32 {
+     if v <= 0.0031308 {
+         v * 12.92
+     } else {
+-        1.055 * v.powf(1.0 / 2.4) - 0.055
++        1.055 * libm::powf(v, 1.0 / 2.4) - 0.055
+     }
+ }
+ 
+diff --git a/noise/Cargo.toml b/noise/Cargo.toml
+index 08657de..8fe9f32 100644
+--- a/noise/Cargo.toml
++++ b/noise/Cargo.toml
+@@ -13,4 +13,6 @@ keywords = ["gamedev", "noise", "procedural", "perlin", "texture"]
+ categories = ["game-development", "graphics", "multimedia::images"]
+ 
+ [dependencies]
++# Portable transcendental functions: std's sin, cos and pow differ between platforms.
++libm = "0.2"
+ assetc-colors = { path = "../colors", version = "0.9.0" }
+diff --git a/noise/src/lib.rs b/noise/src/lib.rs
+index 60413d2..cbc80b0 100644
+--- a/noise/src/lib.rs
++++ b/noise/src/lib.rs
+@@ -466,14 +466,22 @@ fn basic(basis: Basis, u: f64, v: f64, (p, q): Periods, s: u32) -> f64 {
+         Basis::Perlin => {
+             let n = interpolate(x, y, Curve::Quintic, |i, j, dx, dy| {
+                 let angle = TAU * unit(hash(wrap(i, p), wrap(j, q), s));
+-                angle.cos() * dx + angle.sin() * dy
++                libm::cos(angle) * dx + libm::sin(angle) * dy
+             });
+             (0.5 + n * FRAC_1_SQRT_2).clamp(0.0, 1.0)
+         }
+         Basis::Simplex => {
+             let (r, t) = (p as f64 / TAU, q as f64 / TAU);
+             let (a, b) = (TAU * u, TAU * v);
+-            let n = simplex4([r * a.cos(), r * a.sin(), t * b.cos(), t * b.sin()], s);
++            let n = simplex4(
++                [
++                    r * libm::cos(a),
++                    r * libm::sin(a),
++                    t * libm::cos(b),
++                    t * libm::sin(b),
++                ],
++                s,
++            );
+             (0.5 + 0.5 * n).clamp(0.0, 1.0)
+         }
+     }
+@@ -513,8 +521,8 @@ fn grad4(index: u64) -> [f64; 4] {
+ 
+ /// 4D simplex noise (Gustavson), about −1..1.
+ fn simplex4(c: [f64; 4], s: u32) -> f64 {
+-    let f4 = (5f64.sqrt() - 1.0) / 4.0;
+-    let g4 = (5.0 - 5f64.sqrt()) / 20.0;
++    let f4 = (libm::sqrt(5.0) - 1.0) / 4.0;
++    let g4 = (5.0 - libm::sqrt(5.0)) / 20.0;
+     let skew = c.iter().sum::<f64>() * f4;
+     let cell = c.map(|v| (v + skew).floor() as i64);
+     let unskew = cell.iter().sum::<i64>() as f64 * g4;
+@@ -652,7 +660,7 @@ fn generate_field(kind: GeneratorKind, params: &Params, size: usize) -> Vec<[f64
+         let ((p, q), m) = (periods(), lacunarity().pow(o));
+         2.0 * basic(basis, u, v, (p * m, q * m), seed().wrapping_add(o)) - 1.0
+     };
+-    let multifractal_weight = |o: u32| (lacunarity() as f64).powf(-float("dimension") * o as f64);
++    let multifractal_weight = |o: u32| libm::pow(lacunarity() as f64, -float("dimension") * o as f64);
+ 
+     match kind {
+         GeneratorKind::Checkerboard => {
+@@ -699,7 +707,10 @@ fn generate_field(kind: GeneratorKind, params: &Params, size: usize) -> Vec<[f64
+         GeneratorKind::Ridged => {
+             let (offset, gain) = (float("offset"), float("gain"));
+             gray(&|u, v, _, _| {
+-                let signal = |o: u32| (offset - octave(u, v, o).abs()).powi(2);
++                let signal = |o: u32| {
++                    let value = offset - octave(u, v, o).abs();
++                    value * value
++                };
+                 let mut previous = signal(0);
+                 let (mut sum, mut max) = (previous, offset * offset);
+                 for o in 1..octaves() {

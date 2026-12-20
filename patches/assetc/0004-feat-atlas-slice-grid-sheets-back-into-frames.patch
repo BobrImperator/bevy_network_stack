@@ -20,14 +20,17 @@ is emptied. The result is an `Atlas` over the unchanged sheet, and
 `Atlas::frame_image` crops one frame's pixels out of it. Missing cell
 sizes fail with `Error::CellSizeRequired`, an all-empty sheet with
 `Error::NoFrames`.
+
+Upstream: https://github.com/qbart/assetc at 60fed8f (0.9.0), under
+MIT OR Apache-2.0.
 ---
  atlas/README.md              |   1 +
- atlas/src/lib.rs             | 141 +++++++++++++++++++++++++++++++++++
+ atlas/src/lib.rs             | 142 +++++++++++++++++++++++++++++++++++
  docs/features/atlas-crate.md |   7 +-
- 3 files changed, 147 insertions(+), 2 deletions(-)
+ 3 files changed, 148 insertions(+), 2 deletions(-)
 
 diff --git a/atlas/README.md b/atlas/README.md
-index 0579487..66fffee 100644
+index 85b1b1d..cc52cb5 100644
 --- a/atlas/README.md
 +++ b/atlas/README.md
 @@ -8,6 +8,7 @@ The atlas packing of **[assetc](https://github.com/qbart/assetc)**, the asset co
@@ -39,7 +42,7 @@ index 0579487..66fffee 100644
  
  Images are RGBA8 ([`Image`], from [`assetc-colors`](https://crates.io/crates/assetc-colors)). There are no file formats: reading image files, assetc's `atlas.toml` and writing `.aatlas.bin` stay in assetc; the format specs are in [`docs/spec/`](https://github.com/qbart/assetc/tree/main/docs/spec) and this crate's page is [`docs/features/atlas-crate.md`](https://github.com/qbart/assetc/blob/main/docs/features/atlas-crate.md).
 diff --git a/atlas/src/lib.rs b/atlas/src/lib.rs
-index aa75bd0..78cabfe 100644
+index f8e98d1..08bd73a 100644
 --- a/atlas/src/lib.rs
 +++ b/atlas/src/lib.rs
 @@ -35,6 +35,8 @@ pub enum Error {
@@ -73,7 +76,7 @@ index aa75bd0..78cabfe 100644
      /// `grid 4 × 3` or `pack`.
      pub fn summary(&self) -> String {
          match self.packing {
-@@ -458,6 +468,68 @@ pub fn pack(settings: &Settings, images: Vec<(String, Image)>) -> Result<Atlas,
+@@ -458,6 +468,69 @@ pub fn pack(settings: &Settings, images: Vec<(String, Image)>) -> Result<Atlas,
      })
  }
  
@@ -139,10 +142,11 @@ index aa75bd0..78cabfe 100644
 +    })
 +}
 +
- /// The atlas size, rounded to powers of two when asked, within the max size.
++
+ /// The atlas size, rounded to powers of two when asked and to whole 4 × 4 blocks always (BC and
+ /// ASTC textures must be), within the max size.
  fn rounded(settings: &Settings, width: u32, height: u32) -> Result<(u32, u32), Error> {
-     let (width, height) = if settings.power_of_two {
-@@ -613,6 +685,75 @@ mod tests {
+@@ -619,6 +692,75 @@ mod tests {
          );
      }
  
@@ -219,7 +223,7 @@ index aa75bd0..78cabfe 100644
      fn blits_clip_at_the_edges() {
          let mut atlas = Image::new(4, 4);
 diff --git a/docs/features/atlas-crate.md b/docs/features/atlas-crate.md
-index 3b983eb..723f7f8 100644
+index 560b09d..74a507b 100644
 --- a/docs/features/atlas-crate.md
 +++ b/docs/features/atlas-crate.md
 @@ -20,6 +20,8 @@ padding and extrusion, the same frame rectangles to the pixel.
@@ -231,7 +235,7 @@ index 3b983eb..723f7f8 100644
  - No file formats: no `atlas.toml`, no `.aatlas.bin`, no image files, no
    folders. It works on plain values: named RGBA8 images in, an image and
    frame rectangles out.
-@@ -53,11 +55,12 @@ assetc-atlas = "0.4"
+@@ -53,11 +55,12 @@ assetc-atlas = "0.9"
  | `Image` | `assetc_colors::Image`, re-exported. |
  | `Packing` | `Grid`, `Pack`; `ALL`, `key` (`"grid"`, `"pack"`, as `atlas.toml` writes it), `name` (`Grid`, `Pack`) and `from_key`. |
  | `Settings` | The [atlas settings](atlases.md#settings): `packing`, `cell_width`, `cell_height`, `columns`, `padding`, `extrude`, `trim`, `power_of_two`, `max_size`, with the defaults of that table (`Default`), and `validate`: the first value out of range as an `Error`, whose message is what `atlas.toml` reports (`padding must be 0–64`, `extrude must not exceed padding`, `max_size must be 1–16384`). |
@@ -241,7 +245,7 @@ index 3b983eb..723f7f8 100644
  | `Frame` | Where a frame is: `name`, `x`, `y`, `width`, `height` (in the atlas, px), `source_width`, `source_height` (the image it came from), `offset_x`, `offset_y` (where a trimmed frame starts in it); `uv(width, height)`: `[u0, v0, u1, v1]`, the rectangle as 0–1 coordinates of an atlas that size, top-left origin, as `.aatlas.bin` stores it. |
 -| `Atlas` | A packed atlas: `image`, `frames` (in the order the images were given), `packing`, `columns` and `cell` (the grid's; `0` and `(0, 0)` for pack); `frame(name)`, `uv(index)` and `summary` (`grid 4 × 3` or `pack`, as the CLI and Inspector show it). |
 +| `Atlas` | A packed atlas: `image`, `frames` (in the order the images were given), `packing`, `columns` and `cell` (the grid's; `0` and `(0, 0)` for pack); `frame(name)`, `uv(index)`, `frame_image(index)` (the frame's pixels cropped out of the image) and `summary` (`grid 4 × 3` or `pack`, as the CLI and Inspector show it). |
- | `pack(settings, images)` | Packs named images, as [Settings](atlases.md#settings) describes: grid cells or shelves, trimmed, padded, extruded, rounded to powers of two. Fails with an `Error`: no images (`no frames`), invalid settings, or an atlas over `max_size` (`the atlas would be 600 × 300 px, larger than max_size 512`). |
+ | `pack(settings, images)` | Packs named images, as [Settings](atlases.md#settings) describes: grid cells or shelves, trimmed, padded, extruded, rounded to powers of two when asked and always to multiples of 4 ([block size](atlases.md#settings)). Fails with an `Error`: no images (`no frames`), invalid settings, or an atlas over `max_size` (`the atlas would be 600 × 300 px, larger than max_size 512`). |
 +| `slice(settings, image)` | The inverse of a grid `pack`: cuts a sheet laid out in cells (`cell_width`, `cell_height`, `padding`, `columns`; `0` columns is as many as fit) into frames, skipping fully transparent cells and trimming with `trim`. Frames are named by cell index in row-major order (`"0"`, `"1"`, …, skipped cells counted); a frame's source is its cell. The atlas keeps the sheet as its image. Fails without a cell size (`slicing needs cell_width and cell_height`) or when every cell is empty (`no frames`). |
  | `trim_bounds(image)` | The rectangle `(x, y, width, height)` of the pixels with alpha above 0; the whole image when there are none. |
  | `blit(atlas, image, x, y, extrude)` | Draws `image` into `atlas` at `(x, y)`, its edge pixels repeated `extrude` px outward; what falls outside the atlas is dropped. |

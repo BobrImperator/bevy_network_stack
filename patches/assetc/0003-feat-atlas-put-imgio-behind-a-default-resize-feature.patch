@@ -12,6 +12,9 @@ it anyway.
 for existing users. With `default-features = false` the crate depends on
 `assetc-colors` alone, and a grid frame larger than its cell fails with
 `Error::FrameLargerThanCell` naming the frame and the cell size.
+
+Upstream: https://github.com/qbart/assetc at 60fed8f (0.9.0), under
+MIT OR Apache-2.0.
 ---
  atlas/Cargo.toml             |  8 ++++-
  atlas/src/lib.rs             | 57 +++++++++++++++++++++++++++++++++++-
@@ -19,7 +22,7 @@ for existing users. With `default-features = false` the crate depends on
  3 files changed, 68 insertions(+), 3 deletions(-)
 
 diff --git a/atlas/Cargo.toml b/atlas/Cargo.toml
-index 82b9c7b..668f5ce 100644
+index b22ca9f..8896c35 100644
 --- a/atlas/Cargo.toml
 +++ b/atlas/Cargo.toml
 @@ -12,7 +12,13 @@ readme = "README.md"
@@ -33,12 +36,12 @@ index 82b9c7b..668f5ce 100644
 +resize = ["dep:imgio"]
 +
  [dependencies]
- assetc-colors = { path = "../colors", version = "0.4.0" }
+ assetc-colors = { path = "../colors", version = "0.9.0" }
  # Frames scaled into grid cells: Lanczos-3, weighted by alpha. No file formats.
 -imgio = { version = "0.1.0", default-features = false }
 +imgio = { version = "0.1.0", default-features = false, optional = true }
 diff --git a/atlas/src/lib.rs b/atlas/src/lib.rs
-index 32db2e2..aa75bd0 100644
+index 854a293..f8e98d1 100644
 --- a/atlas/src/lib.rs
 +++ b/atlas/src/lib.rs
 @@ -2,8 +2,11 @@
@@ -121,7 +124,7 @@ index 32db2e2..aa75bd0 100644
                  } else {
                      image
                  };
-@@ -473,6 +507,26 @@ mod tests {
+@@ -479,6 +513,26 @@ mod tests {
      }
  
      #[test]
@@ -148,7 +151,7 @@ index 32db2e2..aa75bd0 100644
      fn large_frames_shrink_into_their_cells() {
          let settings = Settings {
              cell_width: 8,
-@@ -492,6 +546,7 @@ mod tests {
+@@ -498,6 +552,7 @@ mod tests {
      }
  
      #[test]
@@ -157,7 +160,7 @@ index 32db2e2..aa75bd0 100644
          // Black and white columns averaged into one pixel: linear light gives sRGB 188,
          // the gamma-space average would be 128.
 diff --git a/docs/features/atlas-crate.md b/docs/features/atlas-crate.md
-index 641e7e9..3b983eb 100644
+index 3e005ba..560b09d 100644
 --- a/docs/features/atlas-crate.md
 +++ b/docs/features/atlas-crate.md
 @@ -16,6 +16,10 @@ padding and extrusion, the same frame rectangles to the pixel.
@@ -171,7 +174,7 @@ index 641e7e9..3b983eb 100644
  - No file formats: no `atlas.toml`, no `.aatlas.bin`, no image files, no
    folders. It works on plain values: named RGBA8 images in, an image and
    frame rectangles out.
-@@ -49,7 +53,7 @@ assetc-atlas = "0.4"
+@@ -49,7 +53,7 @@ assetc-atlas = "0.9"
  | `Image` | `assetc_colors::Image`, re-exported. |
  | `Packing` | `Grid`, `Pack`; `ALL`, `key` (`"grid"`, `"pack"`, as `atlas.toml` writes it), `name` (`Grid`, `Pack`) and `from_key`. |
  | `Settings` | The [atlas settings](atlases.md#settings): `packing`, `cell_width`, `cell_height`, `columns`, `padding`, `extrude`, `trim`, `power_of_two`, `max_size`, with the defaults of that table (`Default`), and `validate`: the first value out of range as an `Error`, whose message is what `atlas.toml` reports (`padding must be 0–64`, `extrude must not exceed padding`, `max_size must be 1–16384`). |

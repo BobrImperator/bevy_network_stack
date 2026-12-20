@@ -2,7 +2,7 @@
 
 Patched Rust crates: the renet networking stack plus the Bevy helper
 crates `moonshine_behavior`, `moonshine_kind`, `moonshine_util`, `bevy_capture`, `bevy_hanabi` and
-`bevy_egui`, and the `assetc-atlas` crate of assetc. Each
+`bevy_egui`, and the `assetc-atlas`, `assetc-noise` and `assetc-colors` crates of assetc. Each
 upstream project is pinned as a submodule, and its fixes are kept as a reviewable series
 of patch mails. A generated branch per project holds the upstream history plus one commit
 per patch, so Cargo can depend on it through a git `rev`.
@@ -147,11 +147,12 @@ window.
 
 ### assetc
 
-Upstream: <https://github.com/qbart/assetc> at `02ced12a3c48a8b1da69df08930e54ed64f583c8`
-(0.4.0 plus the `assetc-atlas` crate). Only `atlas/` and its spec are patched; the compiler
-crate at the repository root is not consumed. `scripts/test` runs `assetc-atlas` with its
-default features. The series is meant to be offered upstream once the consuming project has
-used it.
+Upstream: <https://github.com/qbart/assetc> at `60fed8f62760cec7b06480482b1cf0583804d2b8`
+(0.9.0 plus one docs commit). Only `atlas/`, `noise/` and `colors/` (the dependency of both)
+are patched or tested; the compiler crate at the repository root and the other crates are not
+consumed. `scripts/test` runs `assetc-atlas`, `assetc-noise` and `assetc-colors` with their
+default features. The atlas series is meant to be offered upstream once the consuming project
+has used it. Every mail names the upstream URL and base commit.
 
 - `0001`: `pack` and `Settings::validate` return a typed `assetc_atlas::Error` instead of
   `String`; its `Display` is the old message and `From<Error> for String` keeps `?` callers
@@ -163,12 +164,22 @@ used it.
 - `0004`: `slice(settings, image)`, the inverse of a grid `pack`: cuts a grid sheet into
   frames named by cell index, skipping empty cells and trimming with `trim`, plus
   `Atlas::frame_image`; with tests.
+- `0005`: `assetc-noise` and `assetc-colors` compute `sin`, `cos`, `sqrt` and `pow` with the
+  `libm` crate instead of `std`, whose platform math differs in the last bit between targets,
+  so one seed gives the same texels everywhere.
+- `0006`: the noise tests move to `noise/src/tests.rs`, and `generated_rgba_is_pinned`
+  compares an FNV-1a hash of the RGBA of every generator (and two color modifiers) with
+  `noise/tests/noise_default_rgba_fnv64.txt`. The fixture was measured on Linux x86_64 with
+  `0005`; it guards against a platform or dependency change, and was not run elsewhere.
+
+Rebased from `02ced12a3c48a8b1da69df08930e54ed64f583c8`: `0001`, `0003` and `0004` needed
+hand-resolved context (upstream now rounds atlas sizes to whole 4 × 4 blocks), none dropped.
 
 ## License
 
 Upstream renet is dual-licensed under MIT and Apache-2.0; see `LICENSE-MIT` and
 `LICENSE-APACHE`. The patches and scripts in this repository are under the same terms.
 Upstream bevy_capture and bevy_hanabi are under MIT or Apache-2.0, upstream bevy_egui is under MIT, and upstream moonshine_behavior,
-moonshine_kind and moonshine_util are under MIT, and upstream `assetc-atlas` is under MIT or
-Apache-2.0 (the rest of the assetc repository carries no license and is not used); see the `LICENSE` files in their
-submodules.
+moonshine_kind and moonshine_util are under MIT, and upstream `assetc-atlas`, `assetc-noise` and `assetc-colors` are under MIT or
+Apache-2.0 (each has `LICENSE-MIT` and `LICENSE-APACHE`; the other assetc crates are not used);
+see the `LICENSE` files in their submodules.

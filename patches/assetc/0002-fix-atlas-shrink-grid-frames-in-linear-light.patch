@@ -10,13 +10,16 @@ instead of the 188 that the same light gives.
 
 The resize now resamples in linear light (`srgb: Some(true)`), still
 weighting color by alpha. A test pins the black and white average.
+
+Upstream: https://github.com/qbart/assetc at 60fed8f (0.9.0), under
+MIT OR Apache-2.0.
 ---
  atlas/src/lib.rs             | 26 ++++++++++++++++++++++++--
  docs/features/atlas-crate.md |  3 ++-
  2 files changed, 26 insertions(+), 3 deletions(-)
 
 diff --git a/atlas/src/lib.rs b/atlas/src/lib.rs
-index 8819f37..32db2e2 100644
+index 7eced2b..854a293 100644
 --- a/atlas/src/lib.rs
 +++ b/atlas/src/lib.rs
 @@ -263,11 +263,12 @@ pub fn blit(atlas: &mut Image, image: &Image, x: u32, y: u32, extrude: u32) {
@@ -34,7 +37,7 @@ index 8819f37..32db2e2 100644
          premultiply: true,
          ..Default::default()
      };
-@@ -490,6 +491,27 @@ mod tests {
+@@ -496,6 +497,27 @@ mod tests {
          assert_eq!(atlas.image.pixel(5, 5), [9; 4]);
      }
  
@@ -63,7 +66,7 @@ index 8819f37..32db2e2 100644
      fn packing_trims_extrudes_and_fits() {
          let settings = Settings {
 diff --git a/docs/features/atlas-crate.md b/docs/features/atlas-crate.md
-index f5972bc..641e7e9 100644
+index c4c07ff..3e005ba 100644
 --- a/docs/features/atlas-crate.md
 +++ b/docs/features/atlas-crate.md
 @@ -14,7 +14,8 @@ padding and extrusion, the same frame rectangles to the pixel.
