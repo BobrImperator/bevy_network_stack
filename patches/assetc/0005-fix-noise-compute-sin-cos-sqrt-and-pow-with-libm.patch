@@ -3,13 +3,14 @@ From: Bartlomiej Dudzik <15948633+BobrImperator@users.noreply.github.com>
 Date: Sun, 20 Dec 2026 12:00:00 +0100
 Subject: [PATCH] fix(noise): compute sin, cos, sqrt and pow with libm
 
-`f64::sin`, `cos`, `sqrt` and `pow` (and `f32::powf`) may be lowered to
+`f64::sin`, `cos`, `sqrt`, `pow` and `hypot` (and `f32::powf`) may be lowered to
 the platform's math library, whose last bit differs between targets, so
 one seed could give different texels on different machines. Generated
 textures must reproduce, so each such call that Noise::generate reaches
 now uses the `libm` crate, which computes the same bits everywhere.
 
-Replaced: sin and cos in the Perlin gradients and the Simplex torus
+Replaced: hypot in the Worley, Voronoi and curl distances, sin and cos in the Perlin
+gradients and the Simplex torus
 mapping, sqrt in the Simplex skew factors, pow in the Musgrave weight
 and the Levels gamma, powf in the sRGB transfer functions. The ridged
 signal's `powi(2)` becomes a multiplication. `libm` is already in the
@@ -23,11 +24,11 @@ MIT OR Apache-2.0.
  colors/src/modifier.rs |  4 +---
  colors/src/space.rs    |  4 ++--
  noise/Cargo.toml       |  2 ++
- noise/src/lib.rs       | 23 +++++++++++++++++------
- 6 files changed, 28 insertions(+), 11 deletions(-)
+ noise/src/lib.rs       | 32 +++++++++++++++++++++++---------
+ 6 files changed, 34 insertions(+), 14 deletions(-)
 
 diff --git a/Cargo.lock b/Cargo.lock
-index 3ea603c..b39cf35 100644
+index 3ea603cc..b39cf35f 100644
 --- a/Cargo.lock
 +++ b/Cargo.lock
 @@ -340,6 +340,9 @@ dependencies = [
@@ -49,7 +50,7 @@ index 3ea603c..b39cf35 100644
  
  [[package]]
 diff --git a/colors/Cargo.toml b/colors/Cargo.toml
-index 058bec9..d803700 100644
+index 058bec90..d8037009 100644
 --- a/colors/Cargo.toml
 +++ b/colors/Cargo.toml
 @@ -13,3 +13,5 @@ keywords = ["gamedev", "color", "gradient", "srgb", "lut"]
@@ -59,7 +60,7 @@ index 058bec9..d803700 100644
 +# Portable pow: std's differs between platforms.
 +libm = "0.2"
 diff --git a/colors/src/modifier.rs b/colors/src/modifier.rs
-index 401896e..fbe5485 100644
+index 401896ee..fbe54858 100644
 --- a/colors/src/modifier.rs
 +++ b/colors/src/modifier.rs
 @@ -283,9 +283,7 @@ fn apply_modifier(m: &Modifier, pixels: &mut [[f64; 3]], width: usize, height: u
@@ -74,7 +75,7 @@ index 401896e..fbe5485 100644
              });
          }
 diff --git a/colors/src/space.rs b/colors/src/space.rs
-index 230866f..99f96d4 100644
+index 230866f1..99f96d41 100644
 --- a/colors/src/space.rs
 +++ b/colors/src/space.rs
 @@ -26,7 +26,7 @@ pub fn srgb_to_linear(v: f32) -> f32 {
@@ -96,7 +97,7 @@ index 230866f..99f96d4 100644
  }
  
 diff --git a/noise/Cargo.toml b/noise/Cargo.toml
-index 08657de..8fe9f32 100644
+index 08657de6..8fe9f32b 100644
 --- a/noise/Cargo.toml
 +++ b/noise/Cargo.toml
 @@ -13,4 +13,6 @@ keywords = ["gamedev", "noise", "procedural", "perlin", "texture"]
@@ -107,7 +108,7 @@ index 08657de..8fe9f32 100644
 +libm = "0.2"
  assetc-colors = { path = "../colors", version = "0.9.0" }
 diff --git a/noise/src/lib.rs b/noise/src/lib.rs
-index 60413d2..cbc80b0 100644
+index 60413d2c..b846b2ec 100644
 --- a/noise/src/lib.rs
 +++ b/noise/src/lib.rs
 @@ -466,14 +466,22 @@ fn basic(basis: Basis, u: f64, v: f64, (p, q): Periods, s: u32) -> f64 {
@@ -135,6 +136,15 @@ index 60413d2..cbc80b0 100644
              (0.5 + 0.5 * n).clamp(0.0, 1.0)
          }
      }
+@@ -489,7 +497,7 @@ fn worley(u: f64, v: f64, (p, q): Periods, s: u32) -> f64 {
+             let (wi, wj) = (wrap(ci, p), wrap(cj, q));
+             let fx = ci as f64 + unit(hash(wi, wj, s));
+             let fy = cj as f64 + unit(hash(wi, wj, s ^ SECOND));
+-            nearest = nearest.min((fx - x).hypot(fy - y));
++            nearest = nearest.min(libm::hypot(fx - x, fy - y));
+         }
+     }
+     nearest.clamp(0.0, 1.0)
 @@ -513,8 +521,8 @@ fn grad4(index: u64) -> [f64; 4] {
  
  /// 4D simplex noise (Gustavson), about −1..1.
@@ -167,3 +177,24 @@ index 60413d2..cbc80b0 100644
                  let mut previous = signal(0);
                  let (mut sum, mut max) = (previous, offset * offset);
                  for o in 1..octaves() {
+@@ -730,7 +741,10 @@ fn generate_field(kind: GeneratorKind, params: &Params, size: usize) -> Vec<[f64
+                     [dy, -dx]
+                 })
+                 .collect();
+-            let longest = vectors.iter().map(|[x, y]| x.hypot(*y)).fold(0.0, f64::max);
++            let longest = vectors
++                .iter()
++                .map(|[x, y]| libm::hypot(*x, *y))
++                .fold(0.0, f64::max);
+             let scale = if longest > 0.0 { 1.0 / longest } else { 1.0 };
+             vectors
+                 .iter()
+@@ -760,7 +774,7 @@ fn voronoi(
+             let fy = cj as f64 + 0.5 + jitter * (unit(hash(wi, wj, s ^ SECOND)) - 0.5);
+             let (dx, dy) = ((fx - x).abs(), (fy - y).abs());
+             let d = match metric {
+-                0 => dx.hypot(dy),
++                0 => libm::hypot(dx, dy),
+                 1 => dx + dy,
+                 _ => dx.max(dy),
+             };

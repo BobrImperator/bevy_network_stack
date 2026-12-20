@@ -14,14 +14,14 @@ Upstream: https://github.com/qbart/assetc at 60fed8f (0.9.0), under
 MIT OR Apache-2.0.
 ---
  noise/src/lib.rs                         | 277 +-------------------
- noise/src/tests.rs                       | 309 +++++++++++++++++++++++
+ noise/src/tests.rs                       | 308 +++++++++++++++++++++++
  noise/tests/noise_default_rgba_fnv64.txt |  13 +
- 3 files changed, 325 insertions(+), 274 deletions(-)
+ 3 files changed, 324 insertions(+), 274 deletions(-)
  create mode 100644 noise/src/tests.rs
  create mode 100644 noise/tests/noise_default_rgba_fnv64.txt
 
 diff --git a/noise/src/lib.rs b/noise/src/lib.rs
-index cbc80b0..0b3cf7e 100644
+index b846b2ec..1436b2d0 100644
 --- a/noise/src/lib.rs
 +++ b/noise/src/lib.rs
 @@ -660,7 +660,8 @@ fn generate_field(kind: GeneratorKind, params: &Params, size: usize) -> Vec<[f64
@@ -34,7 +34,7 @@ index cbc80b0..0b3cf7e 100644
  
      match kind {
          GeneratorKind::Checkerboard => {
-@@ -792,276 +793,4 @@ fn voronoi(
+@@ -795,276 +796,4 @@ fn voronoi(
  }
  
  #[cfg(test)]
@@ -314,10 +314,10 @@ index cbc80b0..0b3cf7e 100644
 +mod tests;
 diff --git a/noise/src/tests.rs b/noise/src/tests.rs
 new file mode 100644
-index 0000000..478852c
+index 00000000..2d4c2e00
 --- /dev/null
 +++ b/noise/src/tests.rs
-@@ -0,0 +1,309 @@
+@@ -0,0 +1,308 @@
 +use super::*;
 +
 +fn small(kind: GeneratorKind) -> Noise {
@@ -607,29 +607,28 @@ index 0000000..478852c
 +#[test]
 +fn generated_rgba_is_pinned() {
 +    let golden = include_str!("../tests/noise_default_rgba_fnv64.txt");
-+    let lines: Vec<_> = golden.lines().collect();
-+    assert_eq!(lines.len(), GeneratorKind::ALL.len() + 2);
-+    for (kind, expected) in GeneratorKind::ALL.into_iter().zip(&lines) {
-+        let image = Noise::new(kind).generate();
-+        assert_eq!(format!("{kind:?} {:016x}", fnv64(&image.pixels)), *expected);
-+    }
 +    let levels = param(ModifierKind::Levels, "gamma", 2.2);
 +    let colorize = param(ModifierKind::Colorize, "hue", 185.0);
-+    for (name, modifier, expected) in [
-+        ("LevelsGamma", levels, lines[GeneratorKind::ALL.len()]),
-+        ("Colorize", colorize, lines[GeneratorKind::ALL.len() + 1]),
-+    ] {
++    let generators = GeneratorKind::ALL
++        .into_iter()
++        .map(|kind| (format!("{kind:?}"), Noise::new(kind)));
++    let modified = [("LevelsGamma", levels), ("Colorize", colorize)].map(|(name, modifier)| {
 +        let mut noise = Noise::new(GeneratorKind::Perlin);
 +        noise.modifiers.push(modifier);
++        (name.to_string(), noise)
++    });
++    let cases: Vec<_> = generators.chain(modified).collect();
++    assert_eq!(golden.lines().count(), cases.len());
++    for ((name, noise), expected) in cases.iter().zip(golden.lines()) {
 +        assert_eq!(
 +            format!("{name} {:016x}", fnv64(&noise.generate().pixels)),
-+            *expected
++            expected
 +        );
 +    }
 +}
 diff --git a/noise/tests/noise_default_rgba_fnv64.txt b/noise/tests/noise_default_rgba_fnv64.txt
 new file mode 100644
-index 0000000..0e51ec6
+index 00000000..0e51ec61
 --- /dev/null
 +++ b/noise/tests/noise_default_rgba_fnv64.txt
 @@ -0,0 +1,13 @@

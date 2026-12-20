@@ -164,13 +164,15 @@ has used it. Every mail names the upstream URL and base commit.
 - `0004`: `slice(settings, image)`, the inverse of a grid `pack`: cuts a grid sheet into
   frames named by cell index, skipping empty cells and trimming with `trim`, plus
   `Atlas::frame_image`; with tests.
-- `0005`: `assetc-noise` and `assetc-colors` compute `sin`, `cos`, `sqrt` and `pow` with the
+- `0005`: `assetc-noise` and `assetc-colors` compute `sin`, `cos`, `sqrt`, `pow` and `hypot` with the
   `libm` crate instead of `std`, whose platform math differs in the last bit between targets,
   so one seed gives the same texels everywhere.
 - `0006`: the noise tests move to `noise/src/tests.rs`, and `generated_rgba_is_pinned`
   compares an FNV-1a hash of the RGBA of every generator (and two color modifiers) with
   `noise/tests/noise_default_rgba_fnv64.txt`. The fixture was measured on Linux x86_64 with
-  `0005`; it guards against a platform or dependency change, and was not run elsewhere.
+  `0005`; it guards against a platform or dependency change, and was not run elsewhere. The
+  `colors` `space.rs` transfer functions have no golden row; the colors round-trip tests cover
+  them.
 
 Rebased from `02ced12a3c48a8b1da69df08930e54ed64f583c8`: `0001`, `0003` and `0004` needed
 hand-resolved context (upstream now rounds atlas sizes to whole 4 × 4 blocks), none dropped.
